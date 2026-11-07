@@ -227,11 +227,8 @@ pub(crate) fn render_sidebar(
             .add_modifier(Modifier::BOLD),
     );
 
-    let entries = super::super::spaces::tree_entries(
-        snapshot,
-        state.known_spaces,
-        state.collapsed_groups,
-    );
+    let entries =
+        super::super::spaces::tree_entries(snapshot, state.known_spaces, state.collapsed_groups);
     let space_rows = if state.show_all_spaces {
         state.known_spaces.rows(snapshot)
     } else {
@@ -320,8 +317,11 @@ pub(crate) fn render_sidebar(
         let status = displayed_workspace_status(snapshot, workspace, state.collapsed_groups);
         let rows = workspace_rows(workspace, status, entry.indented, &config.spaces);
         let subagents = entry_subagents(snapshot, entry);
-        let row_height = (rows.len().max(1).saturating_add(subagents.len()).min(u16::MAX as usize)
-            as u16)
+        let row_height = (rows
+            .len()
+            .max(1)
+            .saturating_add(subagents.len())
+            .min(u16::MAX as usize) as u16)
             .min(body.height);
         if y.saturating_add(row_height) > body.bottom() {
             list_overflowed = true;
@@ -353,7 +353,7 @@ pub(crate) fn render_sidebar(
             palette,
         );
         render_subagent_rows(buffer, rect, entry, &subagents, palette);
-        let group_toggle = render_branch_toggle(buffer, rect, workspace, entry, palette);
+        let group_toggle = render_branch_toggle(buffer, rect, snapshot, entry, palette);
         if state.show_all_spaces {
             let hidden = state.known_spaces.is_hidden(&workspace.workspace_id);
             let id = workspace.workspace_id.clone();
@@ -446,7 +446,11 @@ pub(crate) fn render_sidebar(
             " new",
             Style::default().fg(palette.overlay0),
         );
-        let toggle_label = if state.show_all_spaces { "hide" } else { "show all" };
+        let toggle_label = if state.show_all_spaces {
+            "hide"
+        } else {
+            "show all"
+        };
         if workspace_area.width >= 20 {
             hits.spaces_toggle = Rect::new(
                 workspace_area.x + 6,
@@ -618,7 +622,7 @@ fn render_subagent_rows(
 fn render_branch_toggle(
     buffer: &mut Buffer,
     row: Rect,
-    workspace: &ClientShellWorkspace,
+    snapshot: &ClientShellSnapshot,
     entry: &WorkspaceEntry,
     palette: &Palette,
 ) -> Option<(Rect, String)> {
@@ -636,7 +640,7 @@ fn render_branch_toggle(
     );
     Some((
         toggle,
-        super::super::spaces::branch_key(&workspace.workspace_id),
+        super::super::spaces::collapse_key(snapshot, entry.index),
     ))
 }
 

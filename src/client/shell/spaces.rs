@@ -197,9 +197,11 @@ fn roster() -> Vec<KnownSpace> {
     agents
 }
 
-/// (label, carpeta, jefe) de cada fila del roster con jefe (columna 5, "-" = sin jefe).
-fn roster_bosses() -> Vec<(String, String, String)> {
-    static BOSSES: std::sync::Mutex<Option<(Option<SystemTime>, Vec<(String, String, String)>)>> =
+/// (label, carpeta, jefe) de una fila del roster (columna 5, "-" = sin jefe).
+type Boss = (String, String, String);
+
+fn roster_bosses() -> Vec<Boss> {
+    static BOSSES: std::sync::Mutex<Option<(Option<SystemTime>, Vec<Boss>)>> =
         std::sync::Mutex::new(None);
     let path = roster_path();
     let stamp = modified(&path);
@@ -240,8 +242,7 @@ fn parse_bosses(text: &str, home: &str) -> Vec<(String, String, String)> {
 
 /// Carpeta real (sin symlinks), cacheada: se llama en cada snapshot.
 fn canonical(path: &str) -> PathBuf {
-    static CACHE: std::sync::Mutex<Option<HashMap<String, PathBuf>>> =
-        std::sync::Mutex::new(None);
+    static CACHE: std::sync::Mutex<Option<HashMap<String, PathBuf>>> = std::sync::Mutex::new(None);
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -254,6 +255,28 @@ fn canonical(path: &str) -> PathBuf {
 
 pub(super) fn branch_key(workspace_id: &str) -> String {
     format!("space:{workspace_id}")
+}
+
+/// Clave de la rama en collapsed_groups: un repo con worktrees usa la de
+/// siempre (la ruta del repo); cualquier otro space, la suya.
+pub(super) fn collapse_key(snapshot: &ClientShellSnapshot, index: usize) -> String {
+    let workspace = &snapshot.workspaces[index];
+    workspace
+        .worktree
+        .as_ref()
+        .filter(|worktree| {
+            !worktree.is_linked_worktree
+                && snapshot.workspaces.iter().any(|candidate| {
+                    candidate
+                        .worktree
+                        .as_ref()
+                        .is_some_and(|child| child.key == worktree.key && child.is_linked_worktree)
+                })
+        })
+        .map_or_else(
+            || branch_key(&workspace.workspace_id),
+            |worktree| worktree.key.clone(),
+        )
 }
 
 /// Subagentes corriendo en un space, del token `subagentes` que pone
@@ -291,7 +314,9 @@ fn space_parents(
                 .spaces
                 .iter()
                 .find(|space| space.workspace_id.as_ref() == Some(&workspace.workspace_id))
-                .map_or(workspace.new_workspace_cwd.as_str(), |space| space.cwd.as_str());
+                .map_or(workspace.new_workspace_cwd.as_str(), |space| {
+                    space.cwd.as_str()
+                });
             (workspace, canonical(cwd))
         })
         .collect::<Vec<_>>();
@@ -381,8 +406,23 @@ pub(super) fn tree_entries(
         .enumerate()
         .map(|(index, workspace)| (workspace.workspace_id.as_str(), index))
         .collect::<HashMap<_, _>>();
+    // Un worktree cuelga de su repo aunque el arbol aun no se haya calculado.
+    let repo_of = |index: usize| {
+        let worktree = workspaces[index]
+            .worktree
+            .as_ref()
+            .filter(|worktree| worktree.is_linked_worktree)?;
+        workspaces.iter().find(|candidate| {
+            candidate
+                .worktree
+                .as_ref()
+                .is_some_and(|repo| repo.key == worktree.key && !repo.is_linked_worktree)
+        })
+    };
     let visible_parent = |index: usize| {
-        let mut id = spaces.parents.get(&workspaces[index].workspace_id);
+        let mut id = repo_of(index)
+            .map(|repo| &repo.workspace_id)
+            .or_else(|| spaces.parents.get(&workspaces[index].workspace_id));
         let mut steps = 0;
         while let Some(parent) = id {
             let parent_index = *position.get(parent.as_str())?;
@@ -397,12 +437,38 @@ pub(super) fn tree_entries(
         }
         None
     };
+    // El mismo repo abierto dos veces: el repetido va pegado al primero, antes de sus worktrees.
+    let first_repo = |index: usize| {
+        let worktree = workspaces[index]
+            .worktree
+            .as_ref()
+            .filter(|worktree| !worktree.is_linked_worktree)?;
+        let grouped = workspaces.iter().any(|candidate| {
+            candidate
+                .worktree
+                .as_ref()
+                .is_some_and(|child| child.key == worktree.key && child.is_linked_worktree)
+        });
+        workspaces[..index]
+            .iter()
+            .position(|candidate| {
+                candidate
+                    .worktree
+                    .as_ref()
+                    .is_some_and(|repo| repo.key == worktree.key && !repo.is_linked_worktree)
+            })
+            .filter(|_| grouped)
+    };
     let mut children = vec![Vec::new(); workspaces.len()];
+    let mut twins = vec![Vec::new(); workspaces.len()];
     let mut roots = Vec::new();
     for index in (0..workspaces.len()).filter(|index| visible(*index)) {
-        match visible_parent(index) {
-            Some(parent) => children[parent].push(index),
-            None => roots.push(index),
+        match first_repo(index).filter(|first| visible(*first)) {
+            Some(first) => twins[first].push(index),
+            None => match visible_parent(index) {
+                Some(parent) => children[parent].push(index),
+                None => roots.push(index),
+            },
         }
     }
     let leads_to_focus = |index: usize| {
@@ -424,8 +490,9 @@ pub(super) fn tree_entries(
         .map(|(n, index)| (*index, 0u8, 0u32, n == 0))
         .collect::<Vec<_>>();
     while let Some((index, depth, guides, last)) = stack.pop() {
+        let twin_last = last && children[index].is_empty();
         let workspace = &workspaces[index];
-        let open = !collapsed.contains(&branch_key(&workspace.workspace_id));
+        let open = !collapsed.contains(&collapse_key(snapshot, index));
         let has_subagents = !subagents(snapshot, &workspace.workspace_id).is_empty();
         let shown = children[index]
             .iter()
@@ -438,7 +505,9 @@ pub(super) fn tree_entries(
             last_child: last,
             depth,
             guides,
-            has_children: !children[index].is_empty() || has_subagents,
+            has_children: !children[index].is_empty()
+                || has_subagents
+                || collapse_key(snapshot, index) != branch_key(&workspace.workspace_id),
             expanded: open,
             children_shown: !shown.is_empty(),
         });
@@ -449,6 +518,9 @@ pub(super) fn tree_entries(
         };
         for (n, child) in shown.iter().rev().enumerate() {
             stack.push((*child, depth.saturating_add(1), child_guides, n == 0));
+        }
+        for twin in twins[index].iter().rev() {
+            stack.push((*twin, depth, guides, twin_last));
         }
     }
     entries
@@ -615,23 +687,25 @@ impl ClientShellState {
         let Some(snapshot) = self.snapshot.as_deref() else {
             return;
         };
-        let Some(workspace) = snapshot
+        let Some(index) = snapshot
             .workspaces
             .iter()
-            .find(|workspace| workspace.workspace_id == workspace_id)
+            .position(|workspace| workspace.workspace_id == workspace_id)
         else {
             return;
         };
+        let workspace = &snapshot.workspaces[index];
         let has_children = self
             .known_spaces
             .parents
             .values()
             .any(|parent| parent == workspace_id)
-            || !subagents(snapshot, workspace_id).is_empty();
+            || !subagents(snapshot, workspace_id).is_empty()
+            || collapse_key(snapshot, index) != branch_key(workspace_id);
         if !has_children {
             return;
         }
-        let key = branch_key(workspace_id);
+        let key = collapse_key(snapshot, index);
         if workspace.focused {
             self.toggle_collapsed_group(&ClientEndpointId::Local, key);
         } else {
@@ -1097,11 +1171,17 @@ mod tests {
 
     #[test]
     fn boss_loops_stay_at_the_root() {
-        let live = snapshot(vec![at("w4", "lobster", "/a", false), at("w2", "bluebell", "/a/b", true)]);
+        let live = snapshot(vec![
+            at("w4", "lobster", "/a", false),
+            at("w2", "bluebell", "/a/b", true),
+        ]);
         // bluebell vive dentro de lobster; lobster no tiene jefe: sin ciclo.
         assert_eq!(tree(&live, &[]).len(), 2);
         let mut spaces = KnownSpaces::default();
-        let bosses = parse_bosses("lobster\t/a\tx\tp\tbluebell\nbluebell\t/a/b\tx\tp\tlobster\n", "/h");
+        let bosses = parse_bosses(
+            "lobster\t/a\tx\tp\tbluebell\nbluebell\t/a/b\tx\tp\tlobster\n",
+            "/h",
+        );
         spaces.parents = space_parents(&live, &spaces, &bosses);
         assert_eq!(spaces.parents.len(), 1);
         assert_eq!(spaces.parents.get("w2").map(String::as_str), Some("w4"));
