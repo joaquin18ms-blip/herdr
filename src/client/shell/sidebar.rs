@@ -227,8 +227,11 @@ pub(crate) fn render_sidebar(
             .add_modifier(Modifier::BOLD),
     );
 
-    let mut entries = workspace_entries(snapshot, state.collapsed_groups);
-    super::super::spaces::retain_visible(&mut entries, snapshot, state.known_spaces);
+    let entries = super::super::spaces::tree_entries(
+        snapshot,
+        state.known_spaces,
+        state.collapsed_groups,
+    );
     let space_rows = if state.show_all_spaces {
         state.known_spaces.rows(snapshot)
     } else {
@@ -258,6 +261,7 @@ pub(crate) fn render_sidebar(
                     )
                     .len()
                     .max(1)
+                    .saturating_add(entry_subagents(snapshot, entry).len())
                     .min(u16::MAX as usize) as u16
                 })
                 .unwrap_or(1)
@@ -315,7 +319,10 @@ pub(crate) fn render_sidebar(
         };
         let status = displayed_workspace_status(snapshot, workspace, state.collapsed_groups);
         let rows = workspace_rows(workspace, status, entry.indented, &config.spaces);
-        let row_height = (rows.len().max(1).min(u16::MAX as usize) as u16).min(body.height);
+        let subagents = entry_subagents(snapshot, entry);
+        let row_height = (rows.len().max(1).saturating_add(subagents.len()).min(u16::MAX as usize)
+            as u16)
+            .min(body.height);
         if y.saturating_add(row_height) > body.bottom() {
             list_overflowed = true;
             break;
@@ -345,15 +352,9 @@ pub(crate) fn render_sidebar(
             dragged,
             palette,
         );
-        let group_toggle = render_parent_group_toggle(
-            buffer,
-            rect,
-            snapshot,
-            entry.index,
-            state.collapsed_groups,
-            palette,
-        );
-        if state.show_all_spaces && group_toggle.is_none() {
+        render_subagent_rows(buffer, rect, entry, &subagents, palette);
+        let group_toggle = render_branch_toggle(buffer, rect, workspace, entry, palette);
+        if state.show_all_spaces {
             let hidden = state.known_spaces.is_hidden(&workspace.workspace_id);
             let id = workspace.workspace_id.clone();
             hits.space_actions.push(render_space_button(
@@ -547,6 +548,98 @@ fn render_space_button(
     (rect, action)
 }
 
+/// Subagentes que se dibujan debajo del space (solo con la rama abierta).
+fn entry_subagents(snapshot: &ClientShellSnapshot, entry: &WorkspaceEntry) -> Vec<String> {
+    if !entry.expanded {
+        return Vec::new();
+    }
+    snapshot
+        .workspaces
+        .get(entry.index)
+        .map(|workspace| super::super::spaces::subagents(snapshot, &workspace.workspace_id))
+        .unwrap_or_default()
+}
+
+/// Lineas de los niveles de arriba: "│  " si ese ancestro sigue, "   " si no.
+fn tree_guides(entry: &WorkspaceEntry) -> String {
+    (0..entry.depth.saturating_sub(1))
+        .map(|level| {
+            if entry.guides & (1 << u32::from(level).min(31)) != 0 {
+                "│  "
+            } else {
+                "   "
+            }
+        })
+        .collect()
+}
+
+/// "⤷ Explore" debajo del space que lo lanzo, despues de sus filas propias.
+fn render_subagent_rows(
+    buffer: &mut Buffer,
+    area: Rect,
+    entry: &WorkspaceEntry,
+    subagents: &[String],
+    palette: &Palette,
+) {
+    let mut through = tree_guides(entry);
+    if entry.depth > 0 {
+        through.push_str(if entry.last_child { "   " } else { "│  " });
+    }
+    let first = area.bottom().saturating_sub(subagents.len() as u16);
+    // Despues de los subagentes vienen los spaces hijos, si la rama los tiene.
+    let more_below = entry.children_shown;
+    for (n, name) in subagents.iter().enumerate() {
+        let y = first + n as u16;
+        if y < area.y || y >= area.bottom() {
+            continue;
+        }
+        let last = n + 1 == subagents.len() && !more_below;
+        let prefix = format!(" {through}{}", if last { "└─ " } else { "├─ " });
+        let x = put_segment(
+            buffer,
+            area.x,
+            y,
+            area.right(),
+            &prefix,
+            Style::default().fg(palette.overlay0),
+        );
+        put_text(
+            buffer,
+            x,
+            y,
+            area.right().saturating_sub(x + 2),
+            &format!("⤷ {name}"),
+            Style::default().fg(palette.overlay1),
+        );
+    }
+}
+
+/// ▾/▸ chiquito al borde derecho: abre o esconde la rama sin cambiar de space.
+fn render_branch_toggle(
+    buffer: &mut Buffer,
+    row: Rect,
+    workspace: &ClientShellWorkspace,
+    entry: &WorkspaceEntry,
+    palette: &Palette,
+) -> Option<(Rect, String)> {
+    if !entry.has_children {
+        return None;
+    }
+    let toggle = Rect::new(row.right().saturating_sub(1), row.y, 1, 1);
+    put_text(
+        buffer,
+        toggle.x,
+        toggle.y,
+        toggle.width,
+        if entry.expanded { "▾" } else { "▸" },
+        Style::default().fg(palette.overlay0),
+    );
+    Some((
+        toggle,
+        super::super::spaces::branch_key(&workspace.workspace_id),
+    ))
+}
+
 pub(crate) fn workspace_entries(
     snapshot: &ClientShellSnapshot,
     collapsed_groups: &HashSet<String>,
@@ -586,6 +679,7 @@ pub(crate) fn workspace_entries(
                 index,
                 indented: false,
                 last_child: false,
+                ..WorkspaceEntry::default()
             });
             continue;
         };
@@ -605,6 +699,7 @@ pub(crate) fn workspace_entries(
                 index: parent,
                 indented: false,
                 last_child: false,
+                ..WorkspaceEntry::default()
             });
         }
         if collapsed_groups.contains(&worktree.key) {
@@ -620,6 +715,7 @@ pub(crate) fn workspace_entries(
                     index: active,
                     indented: true,
                     last_child: true,
+                    ..WorkspaceEntry::default()
                 });
             }
             continue;
@@ -639,6 +735,7 @@ pub(crate) fn workspace_entries(
                 index: *child,
                 indented: true,
                 last_child: child_index + 1 == children.len(),
+                ..WorkspaceEntry::default()
             });
         }
     }
@@ -801,23 +898,19 @@ pub(in crate::client::shell) fn render_workspace_rows(
         }
         let mut x = area.x;
         if entry.indented {
-            let prefix = if row_index == 0 {
-                if entry.last_child {
-                    "   └─ "
-                } else {
-                    "   ├─ "
-                }
-            } else if entry.last_child {
-                "        "
-            } else {
-                "   │    "
+            let tail = match (row_index == 0, entry.last_child) {
+                (true, true) => "└─ ",
+                (true, false) => "├─ ",
+                (false, true) => "     ",
+                (false, false) => "│    ",
             };
+            let prefix = format!(" {}{tail}", tree_guides(entry));
             x = put_segment(
                 buffer,
                 x,
                 y,
                 area.right(),
-                prefix,
+                &prefix,
                 Style::default().fg(palette.overlay0),
             );
         } else if row_index == 0 {

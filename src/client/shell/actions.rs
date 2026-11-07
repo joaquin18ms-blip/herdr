@@ -818,8 +818,19 @@ impl ClientShellState {
                 self.complete_copy_operation(session_generation, continue_queue, &mut outcome);
                 return (repaint || outcome.repaint, outcome.actions);
             }
-            PendingEndpointKind::SpaceReopen { command } => {
+            PendingEndpointKind::SpaceReopen { command, then } => {
                 let mut outcome = ClientShellInput::default();
+                if let (
+                    Ok(crate::api::schema::ResponseResult::WorkspaceCreated { workspace, .. }),
+                    Some(action),
+                ) = (&result, then)
+                {
+                    self.begin_worktree_action_for(
+                        action,
+                        workspace.workspace_id.clone(),
+                        &mut outcome,
+                    );
+                }
                 if let (
                     Ok(crate::api::schema::ResponseResult::WorkspaceCreated { root_pane, .. }),
                     Some(command),

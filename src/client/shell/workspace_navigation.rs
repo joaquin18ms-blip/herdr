@@ -117,6 +117,7 @@ impl ClientShellState {
                         index,
                         indented: false,
                         last_child: false,
+                        ..WorkspaceEntry::default()
                     })
                     .collect()
             } else {
@@ -126,7 +127,11 @@ impl ClientShellState {
                     self.collapsed_groups_for_endpoint(&endpoint.endpoint_id)
                         .unwrap_or(&empty_collapsed_groups)
                 };
-                render::workspace_entries(snapshot, collapsed_groups)
+                if endpoint.endpoint_id == ClientEndpointId::Local && !mobile {
+                    super::spaces::tree_entries(snapshot, &self.known_spaces, collapsed_groups)
+                } else {
+                    render::workspace_entries(snapshot, collapsed_groups)
+                }
             };
             for entry in entries {
                 targets.push(WorkspaceNavigationTarget {

@@ -1618,6 +1618,12 @@ impl ClientShellState {
                 return;
             }
             if let Some(press) = self.workspace_press.take() {
+                if press.endpoint_id == ClientEndpointId::Local
+                    && self.active_endpoint_id == ClientEndpointId::Local
+                {
+                    self.toggle_branch_on_click(&press.workspace_id);
+                    self.persist_chrome_preferences(outcome);
+                }
                 self.finish_endpoint_workspace_press(press, outcome);
                 return;
             }
@@ -2098,19 +2104,48 @@ impl ClientShellState {
                     .then(|| self.active_endpoint_workspace_at(point))
                     .flatten()
                     .or_else(|| {
-                        self.hits.space_actions.iter().find_map(|(rect, action)| {
-                            match action {
+                        self.hits
+                            .space_actions
+                            .iter()
+                            .find_map(|(rect, action)| match action {
                                 super::spaces::SpaceAction::Show(id)
                                     if super::contains(*rect, point) =>
                                 {
                                     Some(id.clone())
                                 }
                                 _ => None,
-                            }
-                        })
+                            })
                     });
                 if let Some(workspace_id) = workspace_id {
                     self.open_workspace_context_menu(workspace_id, mouse.column, mouse.row);
+                    outcome.repaint = true;
+                    return;
+                }
+                let closed_space =
+                    self.hits
+                        .space_actions
+                        .iter()
+                        .find_map(|(rect, action)| match action {
+                            super::spaces::SpaceAction::Open(index)
+                                if super::contains(*rect, point) =>
+                            {
+                                Some(*index)
+                            }
+                            _ => None,
+                        });
+                if let Some(index) = closed_space {
+                    let is_git = self.known_spaces.spaces.get(index).is_some_and(|space| {
+                        std::path::Path::new(&space.cwd)
+                            .ancestors()
+                            .any(|dir| dir.join(".git").exists())
+                    });
+                    self.overlay =
+                        Some(ClientShellOverlay::ContextMenu(ClientContextMenuOverlay {
+                            target: ClientContextMenuTarget::ClosedSpace { index, is_git },
+                            x: mouse.column,
+                            y: mouse.row,
+                            highlighted: 0,
+                        }));
                     outcome.repaint = true;
                     return;
                 }
@@ -2333,7 +2368,7 @@ impl ClientShellState {
                     return;
                 }
                 if super::contains(self.hits.new_workspace, point) {
-                    self.open_new_space_menu(mouse.column, mouse.row.saturating_sub(3));
+                    self.run_new_space_from_scratch(outcome);
                     outcome.repaint = true;
                     return;
                 }

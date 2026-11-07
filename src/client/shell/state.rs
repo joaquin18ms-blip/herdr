@@ -329,6 +329,11 @@ pub(super) enum ClientRenameTarget {
     Workspace {
         workspace_id: String,
     },
+    /// Renombrar un agente cerrado de "show all".
+    ClosedSpace {
+        index: usize,
+        old_label: String,
+    },
     NewTab {
         workspace_id: String,
         default_name: String,
@@ -552,8 +557,8 @@ pub(super) enum ClientContextMenuAction {
     Zoom,
     ToggleRightClickPassthrough,
     ClosePane,
-    NewSpaceUnderSelected,
-    NewSpaceFromScratch,
+    OpenSpace,
+    DeleteSpace,
 }
 
 #[derive(Debug)]
@@ -578,8 +583,8 @@ pub(super) enum ClientContextMenuTarget {
         has_manual_label: bool,
         right_click_passthrough: bool,
     },
-    /// Menu del boton "new" del sidebar: space debajo del seleccionado o desde cero.
-    NewSpace,
+    /// Una fila cerrada de "show all" (indice en known_spaces).
+    ClosedSpace { index: usize, is_git: bool },
 }
 
 #[derive(Debug)]
@@ -609,6 +614,8 @@ pub(super) struct ClientConfirmCloseOverlay {
     pub(super) tab_target: Option<ClientTabCloseConfirmation>,
     pub(super) title: String,
     pub(super) detail: String,
+    /// Eliminar un agente por completo: pide confirmar dos veces.
+    pub(super) delete: Option<super::spaces::SpaceDelete>,
 }
 
 #[derive(Debug)]
@@ -660,6 +667,8 @@ pub(super) enum PendingEndpointKind {
     ReloadConfig,
     SpaceReopen {
         command: Option<String>,
+        /// Accion a correr apenas se abre (New/Open worktree desde un agente cerrado).
+        then: Option<crate::input::KeybindAction>,
     },
     IntegrationList,
     IntegrationInstall,
@@ -923,6 +932,8 @@ pub(crate) struct ClientShellState {
     pub(super) remote_collapsed_groups: HashMap<ClientEndpointId, HashSet<String>>,
     pub(super) known_spaces: super::spaces::KnownSpaces,
     pub(super) known_spaces_modified: Option<std::time::SystemTime>,
+    /// Spaces eliminados que el server todavia no termina de cerrar.
+    pub(super) deleted_workspace_ids: HashSet<String>,
     pub(super) show_all_spaces: bool,
     pub(super) workspace_scroll: usize,
     pub(super) agent_scroll: usize,
@@ -1027,11 +1038,21 @@ pub(super) fn release_notes_state(
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct WorkspaceEntry {
     pub(super) index: usize,
     pub(super) indented: bool,
     pub(super) last_child: bool,
+    /// Arbol de spaces: nivel (0 = raiz).
+    pub(super) depth: u8,
+    /// Bit i: el ancestro del nivel i+1 tiene mas hermanos abajo (se dibuja │).
+    pub(super) guides: u32,
+    /// Tiene spaces hijos o subagentes corriendo (lleva ▾/▸).
+    pub(super) has_children: bool,
+    /// Rama abierta: se dibujan sus subagentes debajo.
+    pub(super) expanded: bool,
+    /// Debajo vienen spaces hijos (el ultimo subagente no cierra con └─).
+    pub(super) children_shown: bool,
 }
 
 impl ClientShellState {
@@ -1101,6 +1122,7 @@ impl ClientShellState {
             remote_collapsed_groups,
             known_spaces: Default::default(),
             known_spaces_modified: None,
+            deleted_workspace_ids: HashSet::new(),
             show_all_spaces: false,
             workspace_scroll: 0,
             agent_scroll: 0,

@@ -958,6 +958,12 @@ impl ClientShellState {
                     },
                 )
             }),
+            ClientRenameTarget::ClosedSpace { index, old_label } => {
+                if !trimmed.is_empty() && trimmed != old_label {
+                    self.rename_known_space(index, &old_label, trimmed);
+                }
+                None
+            }
             ClientRenameTarget::NewTab {
                 workspace_id,
                 default_name,
@@ -1082,6 +1088,10 @@ impl ClientShellState {
             return;
         };
         outcome.repaint = true;
+        if let Some(delete) = confirm.delete {
+            self.confirm_space_delete(delete, outcome);
+            return;
+        }
         let method = if let Some(target) = confirm.tab_target {
             if target.workspace.endpoint_id != self.active_endpoint_id
                 || !self.navigation_target_valid(&target.workspace)
@@ -1214,6 +1224,7 @@ impl ClientShellState {
                     "Close workspace?".to_owned()
                 },
                 detail: format!("{} — {scope}", workspace.label),
+                delete: None,
             },
         ));
         true

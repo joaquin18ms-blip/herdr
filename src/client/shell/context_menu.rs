@@ -7,7 +7,7 @@ impl ClientContextMenuOverlay {
         let item = |label, action| ClientContextMenuItem { label, action };
         let mut items = match &self.target {
             ClientContextMenuTarget::Workspace { is_git: false, .. } => {
-                vec![item("Rename", Action::Rename), item("Close", Action::Close)]
+                vec![item("Rename", Action::Rename)]
             }
             ClientContextMenuTarget::Workspace {
                 is_linked_worktree: false,
@@ -15,7 +15,6 @@ impl ClientContextMenuOverlay {
                 ..
             } => vec![
                 item("Rename", Action::Rename),
-                item("Close", Action::Close),
                 item("New worktree", Action::NewWorktree),
                 item("Open worktree...", Action::OpenWorktree),
             ],
@@ -24,20 +23,14 @@ impl ClientContextMenuOverlay {
                 ..
             } => vec![
                 item("Rename", Action::Rename),
-                item("Close", Action::Close),
                 item("Delete worktree checkout...", Action::RemoveWorktree),
             ],
             ClientContextMenuTarget::Workspace {
                 has_worktree_children: true,
-                close_group,
                 collapsed,
                 ..
             } => vec![
                 item("Rename", Action::Rename),
-                item(
-                    if *close_group { "Close group" } else { "Close" },
-                    Action::Close,
-                ),
                 item("New worktree", Action::NewWorktree),
                 item("Open worktree...", Action::OpenWorktree),
                 item(
@@ -79,16 +72,30 @@ impl ClientContextMenuOverlay {
                 ]);
                 items
             }
-            ClientContextMenuTarget::NewSpace => vec![
-                item("Under selected", Action::NewSpaceUnderSelected),
-                item("From scratch...", Action::NewSpaceFromScratch),
-            ],
+            ClientContextMenuTarget::ClosedSpace { is_git, .. } => {
+                let mut items = vec![
+                    item("Open", Action::OpenSpace),
+                    item("Rename", Action::Rename),
+                ];
+                if *is_git {
+                    items.extend([
+                        item("New worktree", Action::NewWorktree),
+                        item("Open worktree...", Action::OpenWorktree),
+                    ]);
+                }
+                items.push(item("Delete...", Action::DeleteSpace));
+                items
+            }
         };
+        // Hide reemplaza a Close en el menu del space: queda segundo, debajo de Rename.
         if let ClientContextMenuTarget::Workspace { hidden, .. } = &self.target {
-            items.push(item(
+            items.insert(1, item(
                 if *hidden { "Show" } else { "Hide" },
                 Action::ToggleHidden,
             ));
+        }
+        if matches!(self.target, ClientContextMenuTarget::Workspace { .. }) {
+            items.push(item("Delete...", Action::DeleteSpace));
         }
         items
     }
@@ -136,13 +143,28 @@ impl ClientShellState {
         }));
     }
 
-    pub(super) fn open_new_space_menu(&mut self, x: u16, y: u16) {
-        self.overlay = Some(ClientShellOverlay::ContextMenu(ClientContextMenuOverlay {
-            target: ClientContextMenuTarget::NewSpace,
-            x,
-            y,
-            highlighted: 0,
-        }));
+    /// Boton "new" del sidebar: siempre un space desde cero. Corre el comando propio
+    /// con description "new space" (keys.command en config.toml), que pide nombre y
+    /// crea una carpeta nueva, sin heredar nada del space seleccionado.
+    pub(super) fn run_new_space_from_scratch(&mut self, outcome: &mut ClientShellInput) {
+        let command = self
+            .config
+            .keybinds
+            .keybinds
+            .custom_commands
+            .iter()
+            .find(|command| command.description.as_deref() == Some("new space"))
+            .cloned();
+        match command {
+            Some(command) => {
+                self.record_binding(crate::input::KeybindMatch::Command(command), outcome);
+            }
+            None => {
+                self.receive_endpoint_unavailable(
+                    "No [[keys.command]] with description \"new space\" in config.toml".into(),
+                );
+            }
+        }
     }
 
     pub(super) fn open_tab_context_menu(&mut self, tab_id: String, x: u16, y: u16) {
@@ -237,42 +259,38 @@ impl ClientShellState {
                 action,
                 outcome,
             ),
-            ClientContextMenuTarget::NewSpace => match action {
-                ClientContextMenuAction::NewSpaceUnderSelected => self.record_binding(
-                    crate::input::KeybindMatch::Action(crate::input::KeybindAction::NewWorkspace),
+            ClientContextMenuTarget::ClosedSpace { index, .. } => match action {
+                ClientContextMenuAction::OpenSpace => self.open_known_space(index, None, outcome),
+                ClientContextMenuAction::NewWorktree => self.open_known_space(
+                    index,
+                    Some(crate::input::KeybindAction::NewWorktree),
                     outcome,
                 ),
-                // "Desde cero" corre el comando propio con description "new space"
-                // (keys.command en config.toml), que pide nombre y crea la carpeta.
-                ClientContextMenuAction::NewSpaceFromScratch => {
-                    let command = self
-                        .config
-                        .keybinds
-                        .keybinds
-                        .custom_commands
-                        .iter()
-                        .find(|command| command.description.as_deref() == Some("new space"))
-                        .cloned();
-                    match command {
-                        Some(command) => self.record_binding(
-                            crate::input::KeybindMatch::Command(command),
-                            outcome,
-                        ),
-                        None => {
-                            self.receive_endpoint_unavailable(
-                                "No [[keys.command]] with description \"new space\" in config.toml"
-                                    .into(),
-                            );
-                        }
+                ClientContextMenuAction::OpenWorktree => self.open_known_space(
+                    index,
+                    Some(crate::input::KeybindAction::OpenWorktree),
+                    outcome,
+                ),
+                ClientContextMenuAction::Rename => {
+                    if let Some(space) = self.known_spaces.spaces.get(index) {
+                        self.overlay = Some(ClientShellOverlay::Rename(ClientRenameOverlay {
+                            title: "rename agent",
+                            input: TextEditor::new(&space.label, false),
+                            target: ClientRenameTarget::ClosedSpace {
+                                index,
+                                old_label: space.label.clone(),
+                            },
+                        }));
                     }
                 }
+                ClientContextMenuAction::DeleteSpace => self.open_space_delete(index),
                 _ => {}
             },
         }
         outcome.repaint = true;
     }
 
-    fn activate_workspace_context_action(
+    pub(super) fn activate_workspace_context_action(
         &mut self,
         workspace_id: String,
         close_group: bool,
@@ -312,6 +330,11 @@ impl ClientShellState {
             }
             ClientContextMenuAction::RemoveWorktree => {
                 self.begin_worktree_action_for(KeybindAction::RemoveWorktree, workspace_id, outcome)
+            }
+            ClientContextMenuAction::DeleteSpace => {
+                if let Some(index) = self.known_space_index(&workspace_id) {
+                    self.open_space_delete(index);
+                }
             }
             ClientContextMenuAction::ToggleHidden => {
                 let hidden = !self.known_spaces.is_hidden(&workspace_id);
