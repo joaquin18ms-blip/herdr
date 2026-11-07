@@ -471,6 +471,37 @@ pub(super) fn tree_entries(
             },
         }
     }
+    // El que respondio ultimo va primero (sort_key de herdr-radar: cuando termino de responder).
+    let replied = workspaces
+        .iter()
+        .map(|workspace| {
+            snapshot
+                .agents
+                .iter()
+                .filter(|agent| agent.workspace_id == workspace.workspace_id)
+                .flat_map(|agent| agent.tokens.iter())
+                .filter(|(name, _)| name == "sort_key")
+                .map(|(_, value)| value.as_str())
+                .max()
+        })
+        .collect::<Vec<_>>();
+    let mut latest = replied.clone();
+    for index in 0..workspaces.len() {
+        let mut up = visible_parent(index);
+        let mut steps = 0;
+        while let Some(parent) = up.filter(|_| steps <= workspaces.len()) {
+            latest[parent] = latest[parent].max(replied[index]);
+            up = visible_parent(parent);
+            steps += 1;
+        }
+    }
+    let by_reply = |list: &mut Vec<usize>| {
+        list.sort_by(|a, b| latest[*b].cmp(&latest[*a]));
+    };
+    by_reply(&mut roots);
+    for list in &mut children {
+        by_reply(list);
+    }
     let leads_to_focus = |index: usize| {
         let mut stack = vec![index];
         while let Some(next) = stack.pop() {
@@ -1209,5 +1240,40 @@ mod tests {
         assert_eq!(subagents(&live, "w1"), ["Explore", "jobs-scout x2"]);
         let entries = tree_entries(&live, &KnownSpaces::default(), &HashSet::new());
         assert!(entries[0].has_children && entries[0].expanded);
+    }
+
+    #[test]
+    fn the_space_that_replied_last_goes_first() {
+        let mut live = snapshot(vec![
+            at("w1", "general", "/h", true),
+            at("w2", "pacha", "/h/pacha", false),
+            at("w3", "jobs", "/h/jobs", false),
+        ]);
+        for (pane, workspace, key) in [
+            ("p2", "w2", "000000000000100"),
+            ("p3", "w3", "000000000000200"),
+        ] {
+            live.agents.push(crate::protocol::ClientShellAgent {
+                pane_id: pane.into(),
+                workspace_id: workspace.into(),
+                tab_id: String::new(),
+                name: None,
+                display_agent: None,
+                agent: None,
+                title: None,
+                terminal_title: None,
+                terminal_title_stripped: None,
+                agent_status: crate::api::schema::AgentStatus::Idle,
+                state_change_seq: 0,
+                state_labels: Vec::new(),
+                tokens: vec![("sort_key".into(), key.into())],
+                focused: false,
+            });
+        }
+        let labels = tree(&live, &[])
+            .into_iter()
+            .map(|(label, _, _)| label)
+            .collect::<Vec<_>>();
+        assert_eq!(labels, ["general", "jobs", "pacha"]);
     }
 }
