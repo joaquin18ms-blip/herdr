@@ -116,6 +116,8 @@ pub enum CommandKeybindType {
     Pane,
     Popup,
     PluginAction,
+    /// Opens the click menu of the tab bar segment whose `on_click` equals `command`.
+    Menu,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -155,6 +157,7 @@ pub enum CustomCommandAction {
     Pane,
     Popup,
     PluginAction,
+    Menu,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -831,6 +834,7 @@ fn append_custom_command_bindings(
             CommandKeybindType::Pane => CustomCommandAction::Pane,
             CommandKeybindType::Popup => CustomCommandAction::Popup,
             CommandKeybindType::PluginAction => CustomCommandAction::PluginAction,
+            CommandKeybindType::Menu => CustomCommandAction::Menu,
         };
         let (width, height) = if action == CustomCommandAction::Popup {
             (command.width, command.height)

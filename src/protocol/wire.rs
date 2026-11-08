@@ -972,6 +972,8 @@ pub enum ClientShellCommandAction {
     Pane,
     Popup,
     PluginAction,
+    /// Opens a tab bar click menu on the client; the server runs nothing.
+    Menu,
     /// A future endpoint action kind that this client cannot execute.
     #[serde(other)]
     Unknown,
@@ -984,6 +986,7 @@ impl From<crate::config::CustomCommandAction> for ClientShellCommandAction {
             crate::config::CustomCommandAction::Pane => Self::Pane,
             crate::config::CustomCommandAction::Popup => Self::Popup,
             crate::config::CustomCommandAction::PluginAction => Self::PluginAction,
+            crate::config::CustomCommandAction::Menu => Self::Menu,
         }
     }
 }
@@ -997,6 +1000,7 @@ impl TryFrom<ClientShellCommandAction> for crate::config::CustomCommandAction {
             ClientShellCommandAction::Pane => Ok(Self::Pane),
             ClientShellCommandAction::Popup => Ok(Self::Popup),
             ClientShellCommandAction::PluginAction => Ok(Self::PluginAction),
+            ClientShellCommandAction::Menu => Ok(Self::Menu),
             ClientShellCommandAction::Unknown => Err(()),
         }
     }
@@ -1009,12 +1013,18 @@ pub struct ClientShellCommand {
     pub binding_labels: Vec<String>,
     pub action: ClientShellCommandAction,
     pub description: Option<String>,
+    /// For `Menu` commands: the menu command, matched against a segment's `on_click`.
+    #[serde(default)]
+    pub menu_command: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientShellTabStatusSegment {
     pub text: String,
     pub accent: bool,
+    /// Command that lists the click menu for this segment (`label<TAB>command` per line).
+    #[serde(default)]
+    pub on_click: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2813,6 +2823,7 @@ mod tests {
             tab_bar_right: vec![ClientShellTabStatusSegment {
                 text: "host".into(),
                 accent: false,
+                on_click: None,
             }],
             tab_bar_right_separator: " · ".into(),
             agent_view_label: None,
@@ -2858,6 +2869,7 @@ mod tests {
                 binding_labels: vec!["prefix+z".into()],
                 action: ClientShellCommandAction::Shell,
                 description: Some("deploy".into()),
+                menu_command: None,
             }],
         }));
         let encoded = bincode::serde::encode_to_vec(&msg, bincode::config::standard()).unwrap();

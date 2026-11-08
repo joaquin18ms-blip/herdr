@@ -4,7 +4,10 @@ impl ClientContextMenuOverlay {
     pub(super) fn items(&self) -> Vec<ClientContextMenuItem> {
         use ClientContextMenuAction as Action;
 
-        let item = |label, action| ClientContextMenuItem { label, action };
+        let item = |label: &'static str, action| ClientContextMenuItem {
+            label: label.into(),
+            action,
+        };
         let mut items = match &self.target {
             ClientContextMenuTarget::Workspace { is_git: false, .. } => {
                 vec![item("Rename", Action::Rename)]
@@ -86,6 +89,14 @@ impl ClientContextMenuOverlay {
                 items.push(item("Delete...", Action::DeleteSpace));
                 items
             }
+            ClientContextMenuTarget::StatusMenu { entries } => entries
+                .iter()
+                .enumerate()
+                .map(|(index, (label, _))| ClientContextMenuItem {
+                    label: format!(" {label} ").into(),
+                    action: Action::StatusItem(index),
+                })
+                .collect(),
         };
         // Hide reemplaza a Close en el menu del space: queda segundo, debajo de Rename.
         if let ClientContextMenuTarget::Workspace { hidden, .. } = &self.target {
@@ -286,8 +297,46 @@ impl ClientShellState {
                 ClientContextMenuAction::DeleteSpace => self.open_space_delete(index),
                 _ => {}
             },
+            ClientContextMenuTarget::StatusMenu { entries } => {
+                if let ClientContextMenuAction::StatusItem(index) = action {
+                    if let Some((_, Some(command))) = entries.get(index) {
+                        run_status_menu_command(command);
+                    }
+                }
+            }
         }
         outcome.repaint = true;
+    }
+
+    /// Clic en un segmento de la barra con on_click: corre el comando que lista el menu y
+    /// lo abre debajo del segmento (x, y = esquina de abajo a la izquierda del segmento).
+    pub(super) fn open_status_menu(&mut self, command: &str, x: u16, y: u16) {
+        let entries = status_menu_entries(command);
+        if entries.is_empty() {
+            return;
+        }
+        let highlighted = entries
+            .iter()
+            .position(|(_, command)| command.is_some())
+            .unwrap_or(0);
+        self.overlay = Some(ClientShellOverlay::ContextMenu(ClientContextMenuOverlay {
+            target: ClientContextMenuTarget::StatusMenu { entries },
+            x,
+            y,
+            highlighted,
+        }));
+    }
+
+    /// Atajo type = "menu": abre el mismo menu, bajo su segmento si esta en la barra.
+    pub(super) fn open_status_menu_from_key(&mut self, command: &str) {
+        let anchor = self
+            .hits
+            .status_clicks
+            .iter()
+            .find(|(_, on_click)| on_click == command)
+            .map(|(rect, _)| (rect.x, rect.y.saturating_add(1)));
+        let (x, y) = anchor.unwrap_or((u16::MAX, 1));
+        self.open_status_menu(command, x, y);
     }
 
     pub(super) fn activate_workspace_context_action(
@@ -530,5 +579,99 @@ impl ClientShellState {
             ClientContextMenuAction::ClosePane => self.request_pane_close(pane_id, outcome),
             _ => {}
         }
+    }
+}
+
+const STATUS_MENU_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Corre el comando del menu (sh -c, maximo 3 s) y lee sus lineas `texto<TAB>comando`.
+fn status_menu_entries(command: &str) -> Vec<(String, Option<String>)> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+
+    let Ok(mut child) = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(command)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return Vec::new();
+    };
+    let deadline = std::time::Instant::now() + STATUS_MENU_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Vec::new();
+            }
+        }
+    }
+    let mut output = String::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        let _ = stdout.read_to_string(&mut output);
+    }
+    parse_status_menu(&output)
+}
+
+fn parse_status_menu(output: &str) -> Vec<(String, Option<String>)> {
+    output
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .take(30)
+        .map(|line| {
+            let clean = |text: &str| -> String {
+                text.chars().filter(|c| !c.is_control()).collect()
+            };
+            match line.split_once('\t') {
+                Some((label, command)) if !command.trim().is_empty() => {
+                    (clean(label), Some(command.to_owned()))
+                }
+                Some((label, _)) => (clean(label), None),
+                None => (clean(line), None),
+            }
+        })
+        .collect()
+}
+
+/// Corre la opcion elegida en segundo plano (sin esperar, sin terminal).
+fn run_status_menu_command(command: &str) {
+    use std::process::{Command, Stdio};
+
+    let mut process = Command::new("/bin/sh");
+    process
+        .arg("-c")
+        .arg(command)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // Grupo propio: si se cierra herdr a medio cambio, el comando sigue hasta terminar.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut process, 0);
+    if let Ok(mut child) = process.spawn() {
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+}
+
+#[cfg(test)]
+mod status_menu_tests {
+    #[test]
+    fn parses_items_and_plain_lines() {
+        let entries = super::parse_status_menu("* mateo (active)\njoaquin\tswitch joaquin\n\n");
+        assert_eq!(
+            entries,
+            vec![
+                ("* mateo (active)".to_owned(), None),
+                ("joaquin".to_owned(), Some("switch joaquin".to_owned())),
+            ]
+        );
     }
 }

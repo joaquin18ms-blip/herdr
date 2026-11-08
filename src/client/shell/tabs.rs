@@ -232,7 +232,7 @@ pub(crate) fn render_tab_bar(
             );
         }
     }
-    render_tab_bar_status(buffer, area, snapshot, palette);
+    render_tab_bar_status(buffer, area, snapshot, palette, hits);
 }
 
 pub(crate) fn tab_bar_status_width(snapshot: &ClientShellSnapshot) -> u16 {
@@ -271,7 +271,9 @@ fn render_tab_bar_status(
     area: Rect,
     snapshot: &ClientShellSnapshot,
     palette: &Palette,
+    hits: &mut ShellHitMap,
 ) {
+    hits.status_clicks.clear();
     let Some(status) = tab_bar_status_area(snapshot, area) else {
         return;
     };
@@ -299,6 +301,10 @@ fn render_tab_bar_status(
             Style::default().fg(palette.overlay1).bg(palette.panel_bg)
         };
         put_text(buffer, x, area.y, width, &segment.text, style);
+        if let Some(command) = &segment.on_click {
+            hits.status_clicks
+                .push((Rect::new(x, area.y, width, 1), command.clone()));
+        }
         x = x.saturating_add(width);
     }
 }

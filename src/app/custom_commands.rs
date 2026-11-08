@@ -62,6 +62,8 @@ impl App {
                 binding_labels: entry.binding.bindings.labels(),
                 action: entry.action,
                 description: entry.binding.description.clone(),
+                menu_command: (entry.binding.action == crate::config::CustomCommandAction::Menu)
+                    .then(|| entry.binding.command.clone()),
             })
             .collect()
     }
@@ -223,6 +225,8 @@ impl App {
             crate::config::CustomCommandAction::PluginAction => self
                 .invoke_plugin_action_from_keybind(binding.command.clone(), selected_text)
                 .map_err(io::Error::other),
+            // The client opens the menu itself; nothing runs on the server.
+            crate::config::CustomCommandAction::Menu => Ok(()),
         }
     }
 

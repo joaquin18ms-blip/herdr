@@ -256,6 +256,9 @@ impl ClientShellConfig {
                             crate::protocol::ClientShellCommandAction::PluginAction => {
                                 crate::config::CommandKeybindType::PluginAction
                             }
+                            crate::protocol::ClientShellCommandAction::Menu => {
+                                crate::config::CommandKeybindType::Menu
+                            }
                             crate::protocol::ClientShellCommandAction::Unknown => return None,
                         };
                         Some(crate::config::CommandKeybindConfig {

@@ -51,6 +51,7 @@ impl App {
         self.tab_bar_datetimes.clear();
         self.tab_bar_commands.clear();
         self.state.tab_bar_right.clear();
+        self.state.tab_bar_right_clicks.clear();
         self.state.tab_bar_right_separator = sanitize_separator(separator);
 
         let now = std::time::Instant::now();
@@ -92,6 +93,7 @@ impl App {
                     command,
                     interval_seconds,
                     timeout_seconds,
+                    on_click,
                 } => {
                     if !crate::platform::status_commands_supported()
                         || command.trim().is_empty()
@@ -114,9 +116,19 @@ impl App {
                         next_run_at: now,
                         task: None,
                     });
+                    self.state.tab_bar_right_clicks.resize(segment_index, None);
+                    self.state.tab_bar_right_clicks.push(
+                        on_click
+                            .as_ref()
+                            .filter(|command| !command.trim().is_empty())
+                            .cloned(),
+                    );
                 }
             }
         }
+        self.state
+            .tab_bar_right_clicks
+            .resize(self.state.tab_bar_right.len(), None);
 
         self.next_tab_bar_datetime_refresh =
             (!self.tab_bar_datetimes.is_empty()).then_some(now + DATETIME_REFRESH_INTERVAL);
@@ -646,6 +658,7 @@ mod tests {
                 command: MULTILINE_COMMAND.into(),
                 interval_seconds: 5,
                 timeout_seconds: 2,
+                on_click: None,
             }],
             " ",
         );
@@ -681,6 +694,7 @@ mod tests {
                 command,
                 interval_seconds: 5,
                 timeout_seconds: 20,
+                on_click: None,
             }],
             " ",
         );
@@ -727,6 +741,7 @@ mod tests {
                 command: MULTILINE_COMMAND.into(),
                 interval_seconds: 5,
                 timeout_seconds: 2,
+                on_click: None,
             }],
             " ",
         );

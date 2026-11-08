@@ -202,17 +202,20 @@ pub(super) fn snapshot_with_completions(
         .state
         .tab_bar_right
         .iter()
-        .filter_map(|segment| match segment {
+        .enumerate()
+        .filter_map(|(index, segment)| match segment {
             crate::app::state::TabBarStatusSegment::Zoom if zoomed => {
                 Some(protocol::ClientShellTabStatusSegment {
                     text: "ZOOM".to_owned(),
                     accent: true,
+                    on_click: None,
                 })
             }
             crate::app::state::TabBarStatusSegment::Text(Some(text)) if !text.is_empty() => {
                 Some(protocol::ClientShellTabStatusSegment {
                     text: text.clone(),
                     accent: false,
+                    on_click: app.state.tab_bar_right_clicks.get(index).cloned().flatten(),
                 })
             }
             crate::app::state::TabBarStatusSegment::Zoom

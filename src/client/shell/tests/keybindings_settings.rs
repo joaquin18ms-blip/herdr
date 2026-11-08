@@ -246,10 +246,12 @@ fn tab_bar_renders_endpoint_status_ellipses_and_clamps_to_useful_scroll() {
         crate::protocol::ClientShellTabStatusSegment {
             text: "ZOOM".into(),
             accent: true,
+            on_click: None,
         },
         crate::protocol::ClientShellTabStatusSegment {
             text: "host".into(),
             accent: false,
+            on_click: None,
         },
     ];
     projected.tab_bar_right_separator = " · ".into();
@@ -441,6 +443,7 @@ command = "local-only"
             binding_labels: vec!["prefix+c".into(), "prefix+y".into()],
             action: crate::protocol::ClientShellCommandAction::Shell,
             description: Some("loaded endpoint command".into()),
+            menu_command: None,
         });
     local_state.set_snapshot(Box::new(local_projection));
     assert_eq!(
@@ -482,6 +485,7 @@ command = "local-only"
             binding_labels: vec!["prefix+c".into(), "prefix+y".into()],
             action: crate::protocol::ClientShellCommandAction::Shell,
             description: Some("loaded endpoint command".into()),
+            menu_command: None,
         });
     local_state.mode = ClientShellMode::Prefix;
     local_state.set_snapshot(Box::new(id_only_projection));
@@ -513,6 +517,7 @@ new_tab = "prefix+n"
             binding_labels: vec!["prefix+z".into()],
             action: crate::protocol::ClientShellCommandAction::Shell,
             description: Some("remote command".into()),
+            menu_command: None,
         });
     state.set_snapshot(Box::new(projection));
 
@@ -558,6 +563,7 @@ fn custom_binding_invokes_only_the_endpoint_manifest_id() {
             binding_labels: binding.bindings.labels(),
             action: crate::protocol::ClientShellCommandAction::Shell,
             description: None,
+            menu_command: None,
         });
     state.set_snapshot(Box::new(projection));
 
@@ -601,6 +607,7 @@ fn plugin_command_carries_client_owned_selection_coordinates() {
             binding_labels: binding.bindings.labels(),
             action: crate::protocol::ClientShellCommandAction::PluginAction,
             description: None,
+            menu_command: None,
         });
     state.set_snapshot(Box::new(projection));
     let mut pane_surface = surface();
@@ -845,6 +852,7 @@ fn help_overlay_restores_released_search_scroll_and_custom_binding_behavior() {
             binding_labels: vec!["prefix+z".into()],
             action: crate::protocol::ClientShellCommandAction::PluginAction,
             description: Some("run plugin action".into()),
+            menu_command: None,
         });
     state.set_snapshot(Box::new(projection));
     state.set_pane_surface(surface());

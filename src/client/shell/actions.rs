@@ -180,6 +180,28 @@ impl ClientShellState {
             }
             crate::input::KeybindMatch::Command(command) => {
                 let action = command.action.into();
+                if action == crate::protocol::ClientShellCommandAction::Menu {
+                    let resolved_labels = command.bindings.labels();
+                    let menu_command = self.snapshot.as_deref().and_then(|snapshot| {
+                        snapshot
+                            .commands
+                            .iter()
+                            .filter(|candidate| candidate.action == action)
+                            .find(|candidate| {
+                                candidate.command_id == command.command
+                                    || (!resolved_labels.is_empty()
+                                        && resolved_labels
+                                            .iter()
+                                            .all(|label| candidate.binding_labels.contains(label)))
+                            })
+                            .and_then(|candidate| candidate.menu_command.clone())
+                    });
+                    if let Some(menu_command) = menu_command {
+                        self.open_status_menu_from_key(&menu_command);
+                    }
+                    outcome.repaint = true;
+                    return;
+                }
                 let resolved_labels = command.bindings.labels();
                 let command_id = self.snapshot.as_deref().and_then(|snapshot| {
                     if let Some(candidate) = snapshot.commands.iter().find(|candidate| {

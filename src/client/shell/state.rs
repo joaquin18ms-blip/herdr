@@ -117,6 +117,8 @@ pub(super) struct ShellHitMap {
     pub(super) notification_toast: Rect,
     pub(super) global_menu_rows: Vec<(Rect, usize)>,
     pub(super) context_menu_rows: Vec<(Rect, usize)>,
+    /// Tab bar segments with a click menu: (rect, menu command).
+    pub(super) status_clicks: Vec<(Rect, String)>,
     pub(super) overlay_primary: Rect,
     pub(super) overlay_clear: Rect,
     pub(super) overlay_cancel: Rect,
@@ -559,6 +561,8 @@ pub(super) enum ClientContextMenuAction {
     ClosePane,
     OpenSpace,
     DeleteSpace,
+    /// Fila del menu de la barra (indice en sus entradas).
+    StatusItem(usize),
 }
 
 #[derive(Debug)]
@@ -585,6 +589,8 @@ pub(super) enum ClientContextMenuTarget {
     },
     /// Una fila cerrada de "show all" (indice en known_spaces).
     ClosedSpace { index: usize, is_git: bool },
+    /// Menu de un segmento de la barra (on_click): (texto, comando; None = solo texto).
+    StatusMenu { entries: Vec<(String, Option<String>)> },
 }
 
 #[derive(Debug)]
@@ -596,7 +602,7 @@ pub(super) struct ClientContextMenuOverlay {
 }
 
 pub(super) struct ClientContextMenuItem {
-    pub(super) label: &'static str,
+    pub(super) label: std::borrow::Cow<'static, str>,
     pub(super) action: ClientContextMenuAction,
 }
 

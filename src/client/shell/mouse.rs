@@ -2372,6 +2372,17 @@ impl ClientShellState {
                     outcome.repaint = true;
                     return;
                 }
+                let status_click = self
+                    .hits
+                    .status_clicks
+                    .iter()
+                    .find(|(rect, _)| super::contains(*rect, point))
+                    .map(|(rect, command)| (*rect, command.clone()));
+                if let Some((rect, command)) = status_click {
+                    self.open_status_menu(&command, rect.x, rect.y.saturating_add(1));
+                    outcome.repaint = true;
+                    return;
+                }
                 if super::contains(self.hits.new_tab, point) {
                     self.record_binding(
                         crate::input::KeybindMatch::Action(crate::input::KeybindAction::NewTab),

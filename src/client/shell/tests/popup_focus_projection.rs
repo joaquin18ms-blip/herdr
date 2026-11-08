@@ -566,6 +566,7 @@ fn popup_command_blocks_underlying_input_until_surface_or_error() {
             binding_labels: binding.bindings.labels(),
             action: crate::protocol::ClientShellCommandAction::Popup,
             description: None,
+            menu_command: None,
         });
     state.set_snapshot(Box::new(projection));
     state.set_pane_surface(surface());
