@@ -237,7 +237,7 @@ pub(crate) fn render_tab_bar(
 
 pub(crate) fn tab_bar_status_width(snapshot: &ClientShellSnapshot) -> u16 {
     let content = snapshot.tab_bar_right.iter().fold(0u16, |width, segment| {
-        width.saturating_add(display_width(&segment.text))
+        width.saturating_add(display_width(&status_plain(&segment.text)))
     });
     let separators = snapshot.tab_bar_right.len().saturating_sub(1);
     content.saturating_add(
@@ -291,7 +291,7 @@ fn render_tab_bar_status(
             );
             x = x.saturating_add(separator_width);
         }
-        let width = display_width(&segment.text);
+        let start = x;
         let style = if segment.accent {
             Style::default()
                 .fg(panel_contrast_fg(palette))
@@ -300,13 +300,60 @@ fn render_tab_bar_status(
         } else {
             Style::default().fg(palette.overlay1).bg(palette.panel_bg)
         };
-        put_text(buffer, x, area.y, width, &segment.text, style);
+        for (piece, color) in status_spans(&segment.text) {
+            let piece_width = display_width(&piece);
+            let piece_style = match color {
+                Some('g') => style.fg(palette.green).add_modifier(Modifier::BOLD),
+                Some('y') => style.fg(palette.yellow).add_modifier(Modifier::BOLD),
+                Some('r') => style.fg(palette.red).add_modifier(Modifier::BOLD),
+                _ => style,
+            };
+            put_text(buffer, x, area.y, piece_width, &piece, piece_style);
+            x = x.saturating_add(piece_width);
+        }
+        let width = x.saturating_sub(start);
         if let Some(command) = &segment.on_click {
             hits.status_clicks
-                .push((Rect::new(x, area.y, width, 1), command.clone()));
+                .push((Rect::new(start, area.y, width, 1), command.clone()));
         }
-        x = x.saturating_add(width);
     }
+}
+
+/// joaquin: a status command can color part of its text: `{g}`, `{y}` or `{r}` paint what
+/// follows green, yellow or red (bold) until `{/}`. ESC sequences are stripped server-side,
+/// so this is the only way a command gets color.
+fn status_spans(text: &str) -> Vec<(String, Option<char>)> {
+    let mut spans = Vec::new();
+    let mut color = None;
+    let mut current = String::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let tag = ["{g}", "{y}", "{r}", "{/}"]
+            .into_iter()
+            .find(|tag| rest.starts_with(tag));
+        if let Some(tag) = tag {
+            if !current.is_empty() {
+                spans.push((std::mem::take(&mut current), color));
+            }
+            color = match tag.as_bytes()[1] {
+                b'/' => None,
+                c => Some(c as char),
+            };
+            rest = &rest[tag.len()..];
+        } else {
+            let ch = rest.chars().next().unwrap();
+            current.push(ch);
+            rest = &rest[ch.len_utf8()..];
+        }
+    }
+    if !current.is_empty() {
+        spans.push((current, color));
+    }
+    spans
+}
+
+fn status_plain(text: &str) -> String {
+    status_spans(text).into_iter().map(|(piece, _)| piece).collect()
 }
 
 fn tab_drop_indicator_x(
