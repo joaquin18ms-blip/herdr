@@ -240,7 +240,7 @@ fn manual_client_chrome_preferences_round_trip_per_endpoint() {
 }
 
 #[test]
-fn tab_bar_renders_endpoint_status_ellipses_and_clamps_to_useful_scroll() {
+fn tab_bar_puts_status_on_its_own_row_above_every_tab() {
     let mut projected = snapshot();
     projected.tab_bar_right = vec![
         crate::protocol::ClientShellTabStatusSegment {
@@ -272,37 +272,20 @@ fn tab_bar_renders_endpoint_status_ellipses_and_clamps_to_useful_scroll() {
     let mut state = ClientShellState::new(config);
     state.set_snapshot(Box::new(projected));
     state.set_pane_surface(surface());
-    let frame = state.compose(106, 20).expect("status and overflow tabs");
-    let top = frame.cells[..frame.width as usize]
-        .iter()
-        .map(|cell| cell.symbol.as_str())
-        .collect::<String>();
-    assert!(top.contains("ZOOM · host"));
-    assert!(top.contains('…'));
-
-    state.tab_scroll = usize::MAX;
-    state.reveal_focused_tab = false;
-    state.compose(106, 20).expect("clamped tab scroll");
-    assert!(state.tab_scroll < 7);
-    let manual_scroll = state.tab_scroll;
-    let mut replacement = (**state.snapshot.as_ref().expect("snapshot")).clone();
-    replacement.revision = 2;
-    replacement.tab_bar_right[1].text = "tick".into();
-    let mut replacement_surface = surface();
-    replacement_surface.projection_revision = 2;
-    state.set_snapshot(Box::new(replacement));
-    state.set_pane_surface(replacement_surface);
-    assert!(!state.reveal_focused_tab);
-    state.compose(106, 20).expect("same-width status update");
-    assert_eq!(state.tab_scroll, manual_scroll);
-
-    state.compose(45, 20).expect("narrow tabs win over status");
-    let narrow = state.compose(45, 20).expect("narrow tab frame");
-    let top = narrow.cells[..narrow.width as usize]
-        .iter()
-        .map(|cell| cell.symbol.as_str())
-        .collect::<String>();
-    assert!(!top.contains("ZOOM · host"));
+    let frame = state.compose(106, 20).expect("status row and tab row");
+    let row = |index: usize| {
+        let width = frame.width as usize;
+        frame.cells[index * width..(index + 1) * width]
+            .iter()
+            .map(|cell| cell.symbol.as_str())
+            .collect::<String>()
+    };
+    // joaquin: status gets its own row on top, so all tabs fit on the full-width row below.
+    assert!(row(0).contains("ZOOM · host"));
+    assert!(!row(1).contains("ZOOM"));
+    assert!(!row(1).contains('…'));
+    assert_eq!(state.hits.tabs.len(), 8);
+    assert!(state.hits.tabs.iter().all(|(rect, _)| rect.y == 1));
 }
 
 #[test]

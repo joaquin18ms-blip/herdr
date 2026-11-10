@@ -1299,6 +1299,9 @@ impl ClientShellState {
             self.sidebar_collapsed,
             self.focused_tab_count(),
             self.sidebar_width,
+            self.snapshot
+                .as_deref()
+                .is_some_and(|snapshot| !snapshot.tab_bar_right.is_empty()),
         )
     }
 

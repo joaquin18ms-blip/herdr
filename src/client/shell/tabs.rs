@@ -17,6 +17,15 @@ pub(crate) fn render_tab_bar(
 ) {
     let palette = &config.palette;
     buffer.set_style(area, Style::default().bg(palette.panel_bg));
+    // joaquin: two-row bar = status row on top, tabs on the full-width row below.
+    let (status_row, area) = if area.height >= 2 {
+        (
+            Some(Rect::new(area.x, area.y, area.width, 1)),
+            Rect::new(area.x, area.y + 1, area.width, 1),
+        )
+    } else {
+        (None, area)
+    };
     let tabs = snapshot
         .tabs
         .iter()
@@ -29,7 +38,11 @@ pub(crate) fn render_tab_bar(
             display_width(&label).saturating_add(4).max(MIN_TAB_WIDTH)
         })
         .collect::<Vec<_>>();
-    let content = tab_bar_content_area(snapshot, area);
+    let content = if status_row.is_some() {
+        area
+    } else {
+        tab_bar_content_area(snapshot, area)
+    };
     let mouse_chrome = config.mouse_capture;
     let new_tab_width = if mouse_chrome { NEW_TAB_WIDTH } else { 0 };
     let desired_widths = fit_tab_widths(desired_widths, content.width.saturating_sub(new_tab_width));
@@ -232,7 +245,7 @@ pub(crate) fn render_tab_bar(
             );
         }
     }
-    render_tab_bar_status(buffer, area, snapshot, palette, hits);
+    render_tab_bar_status(buffer, status_row.unwrap_or(area), snapshot, palette, hits);
 }
 
 pub(crate) fn tab_bar_status_width(snapshot: &ClientShellSnapshot) -> u16 {
