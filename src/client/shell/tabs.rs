@@ -245,33 +245,56 @@ pub(crate) fn render_tab_bar(
             );
         }
     }
-    render_tab_bar_status(buffer, status_row.unwrap_or(area), snapshot, palette, hits);
+    render_tab_bar_status(
+        buffer,
+        status_row.unwrap_or(area),
+        status_row.is_some(),
+        snapshot,
+        palette,
+        hits,
+    );
 }
 
 pub(crate) fn tab_bar_status_width(snapshot: &ClientShellSnapshot) -> u16 {
-    let content = snapshot.tab_bar_right.iter().fold(0u16, |width, segment| {
+    status_segments_width(snapshot, 0)
+}
+
+/// Width of the status segments from `first` on, separators included.
+fn status_segments_width(snapshot: &ClientShellSnapshot, first: usize) -> u16 {
+    let segments = snapshot.tab_bar_right.get(first..).unwrap_or_default();
+    let content = segments.iter().fold(0u16, |width, segment| {
         width.saturating_add(display_width(&status_plain(&segment.text)))
     });
-    let separators = snapshot.tab_bar_right.len().saturating_sub(1);
+    let separators = segments.len().saturating_sub(1);
     content.saturating_add(
         display_width(&snapshot.tab_bar_right_separator)
             .saturating_mul(separators.min(u16::MAX as usize) as u16),
     )
 }
 
-fn tab_bar_status_area(snapshot: &ClientShellSnapshot, area: Rect) -> Option<Rect> {
-    let width = tab_bar_status_width(snapshot);
-    if width == 0 {
-        return None;
-    }
-    let reserved = width.saturating_add(1);
-    (area.width.saturating_sub(reserved) >= MIN_TAB_STRIP_WIDTH)
-        .then(|| Rect::new(area.right().saturating_sub(width), area.y, width, 1))
+/// joaquin: where the status goes and which segment it starts at. On its own row it may use
+/// the whole row; sharing the row it leaves room for the tabs. When it does not fit, the
+/// leftmost segments drop out one by one instead of the whole status disappearing.
+fn tab_bar_status_area(
+    snapshot: &ClientShellSnapshot,
+    area: Rect,
+    own_row: bool,
+) -> Option<(Rect, usize)> {
+    let room = if own_row {
+        area.width
+    } else {
+        area.width.saturating_sub(MIN_TAB_STRIP_WIDTH.saturating_add(1))
+    };
+    (0..snapshot.tab_bar_right.len()).find_map(|first| {
+        let width = status_segments_width(snapshot, first);
+        (width > 0 && width <= room)
+            .then(|| (Rect::new(area.right().saturating_sub(width), area.y, width, 1), first))
+    })
 }
 
 fn tab_bar_content_area(snapshot: &ClientShellSnapshot, area: Rect) -> Rect {
-    let reserved = tab_bar_status_area(snapshot, area)
-        .map(|status| status.width.saturating_add(1))
+    let reserved = tab_bar_status_area(snapshot, area, false)
+        .map(|(status, _)| status.width.saturating_add(1))
         .unwrap_or(0);
     Rect {
         width: area.width.saturating_sub(reserved),
@@ -282,18 +305,19 @@ fn tab_bar_content_area(snapshot: &ClientShellSnapshot, area: Rect) -> Rect {
 fn render_tab_bar_status(
     buffer: &mut Buffer,
     area: Rect,
+    own_row: bool,
     snapshot: &ClientShellSnapshot,
     palette: &Palette,
     hits: &mut ShellHitMap,
 ) {
     hits.status_clicks.clear();
-    let Some(status) = tab_bar_status_area(snapshot, area) else {
+    let Some((status, first)) = tab_bar_status_area(snapshot, area, own_row) else {
         return;
     };
     let separator_width = display_width(&snapshot.tab_bar_right_separator);
     let mut x = status.x;
-    for (index, segment) in snapshot.tab_bar_right.iter().enumerate() {
-        if index > 0 && separator_width > 0 {
+    for (index, segment) in snapshot.tab_bar_right.iter().enumerate().skip(first) {
+        if index > first && separator_width > 0 {
             put_text(
                 buffer,
                 x,
