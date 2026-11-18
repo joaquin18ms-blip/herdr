@@ -355,6 +355,7 @@ pub(crate) fn render_sidebar(
         render_subagent_rows(buffer, rect, entry, &subagents, palette);
         let group_toggle = render_branch_toggle(buffer, rect, snapshot, entry, palette);
         if state.show_all_spaces {
+            render_space_server(buffer, rect, &workspace.label, palette);
             let hidden = state.known_spaces.is_hidden(&workspace.workspace_id);
             let id = workspace.workspace_id.clone();
             hits.space_actions.push(render_space_button(
@@ -399,6 +400,7 @@ pub(crate) fn render_sidebar(
                 &format!("   · {label}"),
                 Style::default().fg(palette.overlay0),
             );
+            render_space_server(buffer, rect, &label, palette);
             let button = if matches!(action, SpaceAction::Open(_)) {
                 "open"
             } else {
@@ -532,6 +534,24 @@ pub(crate) fn render_sidebar(
 }
 
 /// Draws a gray action at the right edge of a space row and returns its hit target.
+/// joaquin: in the "show all" list, the machine each space lives on, left of its button.
+fn render_space_server(buffer: &mut Buffer, row: Rect, space: &str, palette: &Palette) {
+    let server = super::super::spaces::space_server(space);
+    let width = display_width(&server);
+    // 4 = widest button ("show"/"hide"/"open"), 1 margin right of it, 2 between both
+    let Some(x) = row.right().checked_sub(width + 7).filter(|x| *x > row.x + 8) else {
+        return;
+    };
+    put_text(
+        buffer,
+        x.saturating_sub(1),
+        row.y,
+        width + 2,
+        &format!(" {server} "),
+        Style::default().fg(palette.overlay0),
+    );
+}
+
 fn render_space_button(
     buffer: &mut Buffer,
     row: Rect,

@@ -557,6 +557,65 @@ pub(super) fn tree_entries(
     entries
 }
 
+/// joaquin: machine a space lives on, for the "show all" list. A roster row whose agent is
+/// `ssh:<user@host>:<id>` lives on that host (shown by its ~/.ssh/config alias when it has
+/// one); everything else lives on this machine (name from ~/.cache/server-tag-local).
+pub(crate) fn space_server(label: &str) -> String {
+    static SERVERS: std::sync::Mutex<Option<(Option<SystemTime>, Vec<(String, String)>, String)>> =
+        std::sync::Mutex::new(None);
+    let path = roster_path();
+    let stamp = modified(&path);
+    let mut cache = SERVERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if cache.as_ref().is_none_or(|(cached, _, _)| *cached != stamp) {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let ssh_config = std::fs::read_to_string(format!("{home}/.ssh/config")).unwrap_or_default();
+        let remote = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| {
+                let mut cols = line.split('\t');
+                let label = cols.next()?.trim().to_lowercase();
+                let agent = cols.nth(1)?.trim().strip_prefix("ssh:")?;
+                let host = agent.rsplit_once(':').map_or(agent, |(host, _)| host);
+                let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
+                Some((label, ssh_alias(&ssh_config, host)))
+            })
+            .collect();
+        let local = std::fs::read_to_string(format!("{home}/.cache/server-tag-local"))
+            .map(|name| name.split_whitespace().collect::<String>().to_lowercase())
+            .ok()
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "local".to_owned());
+        *cache = Some((stamp, remote, local));
+    }
+    let (_, remote, local) = cache.as_ref().unwrap();
+    let label = label.trim().to_lowercase();
+    remote
+        .iter()
+        .find(|(name, _)| *name == label)
+        .map_or_else(|| local.clone(), |(_, server)| server.clone())
+}
+
+/// First alias of the ~/.ssh/config `Host` block whose `HostName` is `host`; `host` itself
+/// when there is none (or it already is an alias).
+fn ssh_alias(config: &str, host: &str) -> String {
+    let mut alias = "";
+    for line in config.lines() {
+        let mut words = line.split_whitespace();
+        match words.next().map(str::to_lowercase).as_deref() {
+            Some("host") => alias = words.next().unwrap_or(""),
+            Some("hostname") if words.next() == Some(host) && !alias.is_empty() => {
+                return alias.to_owned();
+            }
+            _ => {}
+        }
+    }
+    host.to_owned()
+}
+
 fn roster_path() -> std::path::PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
     std::env::var("HERDR_ROSTER")
