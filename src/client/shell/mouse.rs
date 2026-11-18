@@ -826,6 +826,9 @@ impl ClientShellState {
     pub(super) fn handle_mouse(&mut self, mouse: MouseEvent, outcome: &mut ClientShellInput) {
         self.update_link_hover(mouse, outcome);
         let point = (mouse.column, mouse.row);
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+            self.record_last_click(point);
+        }
         if self.mode == ClientShellMode::Navigate
             && self.workspace_preview_action_blocked()
             && self.overlay.is_none()
@@ -2709,6 +2712,31 @@ impl ClientShellState {
         } else {
             cell
         }
+    }
+
+    /// Writes the last left click (screen col/row, 0-based) and the inner rect of the pane it
+    /// landed in to `$XDG_STATE_HOME/herdr/last-click`, so host-side shortcuts (WezTerm cmd+a)
+    /// can act on wherever the user last clicked. Format: `col row x y width height`.
+    fn record_last_click(&self, point: (u16, u16)) {
+        let Some(hit) = self
+            .hits
+            .panes
+            .iter()
+            .find(|hit| super::contains(hit.inner_rect, point))
+        else {
+            return;
+        };
+        let dir = std::env::var_os("XDG_STATE_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/state")))
+            .map(|d| d.join("herdr"));
+        let Some(dir) = dir else { return };
+        let r = hit.inner_rect;
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(
+            dir.join("last-click"),
+            format!("{} {} {} {} {} {}\n", point.0, point.1, r.x, r.y, r.width, r.height),
+        );
     }
 
     pub(super) fn push_pane_mouse_event(
