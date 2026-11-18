@@ -56,10 +56,18 @@ fn pane_agent_conversation_label(
         .filter(|title| !title.is_empty());
     let origin = terminal.dock_origin.as_ref();
     let agent = origin.map_or_else(|| ws.display_name(), |origin| origin.workspace.clone());
-    let conversation = token_title
-        .or_else(|| terminal.border_label(show_agent_labels))
+    // joaquin: el nombre que le puso a mano gana (rename pane, o el de la pestana de donde
+    // vino o donde esta); solo si no hay ninguno va el titulo automatico de la conversacion.
+    // "openclaw" no cuenta: es la marca que herd-up le pone al panel, no un nombre.
+    let named = terminal
+        .manual_label
+        .clone()
+        .filter(|label| label != "openclaw")
         .or_else(|| origin.and_then(|origin| origin.tab.clone()))
         .or_else(|| tab_name.map(str::to_string));
+    let conversation = named
+        .or(token_title)
+        .or_else(|| terminal.border_label(show_agent_labels));
     match conversation {
         Some(conversation) => format!("{agent} · {conversation}"),
         None => agent,
@@ -1112,9 +1120,15 @@ mod tests {
             None,
             std::time::Instant::now(),
         );
-        assert_eq!(pane_agent_conversation_label(&ws, Some("cobros"), &terminal, false), "pacha · revisar sitio");
+        // sin nombre puesto a mano, el titulo automatico de la conversacion
+        assert_eq!(pane_agent_conversation_label(&ws, None, &terminal, false), "pacha · revisar sitio");
+        // el nombre de la pestana (renombrada a mano) gana sobre el automatico
+        assert_eq!(pane_agent_conversation_label(&ws, Some("cobros"), &terminal, false), "pacha · cobros");
         terminal.dock_origin = Some(crate::terminal::DockOrigin { workspace: "bluebell".into(), tab: None });
         assert_eq!(pane_agent_conversation_label(&ws, None, &terminal, false), "bluebell · revisar sitio");
+        // y el nombre del panel (rename pane) gana sobre todos
+        terminal.set_manual_label("facturas".into());
+        assert_eq!(pane_agent_conversation_label(&ws, Some("cobros"), &terminal, false), "bluebell · facturas");
     }
 
     #[test]
