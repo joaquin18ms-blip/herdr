@@ -505,9 +505,7 @@ impl ClientShellState {
         snapshot
             .tabs
             .iter()
-            .filter(|tab| {
-                Some(tab.workspace_id.as_str()) == snapshot.focused_workspace_id.as_deref()
-            })
+            .filter(|tab| Some(tab.workspace_id.as_str()) == render::tab_bar_workspace(snapshot))
             .count()
     }
 

@@ -55,7 +55,7 @@ pub(super) fn snapshot_with_completions(
             app.public_pane_id(workspace_index, pane_id)
         })
         .or_else(|| snapshot.focused_pane_id.clone());
-    let workspaces = snapshot
+    let workspaces: Vec<protocol::ClientShellWorkspace> = snapshot
         .workspaces
         .into_iter()
         .zip(&app.state.workspaces)
@@ -242,6 +242,25 @@ pub(super) fn snapshot_with_completions(
                 preview: notes.preview,
             });
 
+    // joaquin: a pane docked in from another agent keeps that agent's tabs in the bar.
+    let tab_bar_workspace_id = focused_tab_id
+        .as_deref()
+        .and_then(|tab_id| app.parse_tab_id(tab_id))
+        .and_then(|(workspace_index, tab_index)| {
+            let ws = app.state.workspaces.get(workspace_index)?;
+            let pane = ws.pane_state(ws.tabs.get(tab_index)?.layout.focused())?;
+            let origin = app
+                .state
+                .terminals
+                .get(&pane.attached_terminal_id)?
+                .dock_origin
+                .as_ref()?;
+            workspaces
+                .iter()
+                .find(|workspace| workspace.label == origin.workspace)
+                .map(|workspace| workspace.workspace_id.clone())
+        });
+
     let shell = protocol::ClientShellSnapshot {
         boot_id: boot_id.to_owned(),
         revision,
@@ -257,6 +276,7 @@ pub(super) fn snapshot_with_completions(
         focused_workspace_id,
         focused_tab_id,
         focused_pane_id,
+        tab_bar_workspace_id,
         tab_bar_right,
         tab_bar_right_separator: app.state.tab_bar_right_separator.clone(),
         agent_view_label,

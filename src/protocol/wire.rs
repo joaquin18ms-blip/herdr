@@ -939,6 +939,10 @@ pub struct ClientShellSnapshot {
     pub focused_workspace_id: Option<String>,
     pub focused_tab_id: Option<String>,
     pub focused_pane_id: Option<String>,
+    /// joaquin: workspace whose tabs the bar shows when the focused pane was docked in from
+    /// another one (its origin). `None` = the focused workspace.
+    #[serde(default)]
+    pub tab_bar_workspace_id: Option<String>,
     pub tab_bar_right: Vec<ClientShellTabStatusSegment>,
     pub tab_bar_right_separator: String,
     pub agent_view_label: Option<String>,
@@ -2820,6 +2824,7 @@ mod tests {
             focused_workspace_id: Some("w1".into()),
             focused_tab_id: Some("w1:t1".into()),
             focused_pane_id: Some("w1:p1".into()),
+            tab_bar_workspace_id: None,
             tab_bar_right: vec![ClientShellTabStatusSegment {
                 text: "host".into(),
                 accent: false,

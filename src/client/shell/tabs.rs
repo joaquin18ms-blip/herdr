@@ -36,7 +36,7 @@ pub(crate) fn render_tab_bar(
     let tabs = snapshot
         .tabs
         .iter()
-        .filter(|tab| Some(tab.workspace_id.as_str()) == snapshot.focused_workspace_id.as_deref())
+        .filter(|tab| Some(tab.workspace_id.as_str()) == tab_bar_workspace(snapshot))
         .collect::<Vec<_>>();
     let desired_widths = tabs
         .iter()
@@ -262,6 +262,15 @@ pub(crate) fn render_tab_bar(
     );
 }
 
+/// joaquin: workspace whose tabs the bar shows: the origin of a docked focused pane, else
+/// the focused workspace.
+pub(crate) fn tab_bar_workspace(snapshot: &ClientShellSnapshot) -> Option<&str> {
+    snapshot
+        .tab_bar_workspace_id
+        .as_deref()
+        .or(snapshot.focused_workspace_id.as_deref())
+}
+
 pub(crate) fn tab_bar_status_width(snapshot: &ClientShellSnapshot) -> u16 {
     status_segments_width(snapshot, 0)
 }
@@ -466,7 +475,7 @@ fn wrapped_tabs(
     let full = snapshot
         .tabs
         .iter()
-        .filter(|tab| Some(tab.workspace_id.as_str()) == snapshot.focused_workspace_id.as_deref())
+        .filter(|tab| Some(tab.workspace_id.as_str()) == tab_bar_workspace(snapshot))
         .map(|tab| full_tab_width(snapshot, tab).min(row_width.max(1)))
         .collect::<Vec<_>>();
     let longest = full.iter().copied().max().unwrap_or(0);
@@ -515,7 +524,7 @@ fn render_wrapped_tab_bar(
     let tabs = snapshot
         .tabs
         .iter()
-        .filter(|tab| Some(tab.workspace_id.as_str()) == snapshot.focused_workspace_id.as_deref())
+        .filter(|tab| Some(tab.workspace_id.as_str()) == tab_bar_workspace(snapshot))
         .collect::<Vec<_>>();
     let (widths, mut rows) = wrapped_tabs(snapshot, mouse_chrome, area.width);
     rows.truncate(usize::from(area.height.saturating_sub(1)).max(1));

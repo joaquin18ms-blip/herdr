@@ -238,6 +238,7 @@ mod tests {
             focused_workspace_id: None,
             focused_tab_id: None,
             focused_pane_id: None,
+            tab_bar_workspace_id: None,
             tab_bar_right: Vec::new(),
             tab_bar_right_separator: String::new(),
             agent_view_label: None,
