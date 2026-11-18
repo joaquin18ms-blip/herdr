@@ -561,6 +561,8 @@ pub(super) enum ClientContextMenuAction {
     ClosePane,
     OpenSpace,
     DeleteSpace,
+    /// joaquin: abre el menu de servidores para mover el space (comando "move space").
+    MoveSpace,
     /// Fila del menu de la barra (indice en sus entradas).
     StatusItem(usize),
 }

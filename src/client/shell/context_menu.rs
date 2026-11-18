@@ -86,6 +86,7 @@ impl ClientContextMenuOverlay {
                         item("Open worktree...", Action::OpenWorktree),
                     ]);
                 }
+                items.push(item("Move to server...", Action::MoveSpace));
                 items.push(item("Delete...", Action::DeleteSpace));
                 items
             }
@@ -106,6 +107,7 @@ impl ClientContextMenuOverlay {
             ));
         }
         if matches!(self.target, ClientContextMenuTarget::Workspace { .. }) {
+            items.push(item("Move to server...", Action::MoveSpace));
             items.push(item("Delete...", Action::DeleteSpace));
         }
         items
@@ -173,6 +175,31 @@ impl ClientShellState {
             None => {
                 self.receive_endpoint_unavailable(
                     "No [[keys.command]] with description \"new space\" in config.toml".into(),
+                );
+            }
+        }
+    }
+
+    /// joaquin: "Move to server..." de un space. Corre el comando propio con description
+    /// "move space" (keys.command en config.toml) con el nombre del space como argumento y
+    /// muestra sus lineas `texto<TAB>comando` como menu (un servidor por linea).
+    fn open_move_space_menu(&mut self, label: &str, x: u16, y: u16) {
+        let command = self
+            .config
+            .keybinds
+            .keybinds
+            .custom_commands
+            .iter()
+            .find(|command| command.description.as_deref() == Some("move space"))
+            .map(|command| command.command.clone());
+        match command {
+            Some(command) => {
+                let quoted = label.replace('\'', "'\\''");
+                self.open_status_menu(&format!("{command} '{quoted}'"), x, y);
+            }
+            None => {
+                self.receive_endpoint_unavailable(
+                    "No [[keys.command]] with description \"move space\" in config.toml".into(),
                 );
             }
         }
@@ -246,6 +273,30 @@ impl ClientShellState {
             outcome.repaint = true;
             return;
         };
+        if action == ClientContextMenuAction::MoveSpace {
+            let label = match &menu.target {
+                ClientContextMenuTarget::Workspace { workspace_id, .. } => {
+                    self.snapshot.as_deref().and_then(|snapshot| {
+                        snapshot
+                            .workspaces
+                            .iter()
+                            .find(|workspace| workspace.workspace_id == *workspace_id)
+                            .map(|workspace| workspace.label.clone())
+                    })
+                }
+                ClientContextMenuTarget::ClosedSpace { index, .. } => self
+                    .known_spaces
+                    .spaces
+                    .get(*index)
+                    .map(|space| space.label.clone()),
+                _ => None,
+            };
+            if let Some(label) = label {
+                self.open_move_space_menu(&label, menu.x, menu.y);
+            }
+            outcome.repaint = true;
+            return;
+        }
         match menu.target {
             ClientContextMenuTarget::Workspace {
                 workspace_id,
