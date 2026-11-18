@@ -945,6 +945,8 @@ pub(crate) struct ClientShellState {
     pub(super) agent_scroll: usize,
     pub(super) pending_agent_reveal: Option<(ClientEndpointId, String)>,
     pub(super) tab_scroll: usize,
+    /// joaquin: status rows of the last layout (1 or 2), see `tabs::tab_bar_height`.
+    pub(super) tab_bar_status_rows: std::cell::Cell<u16>,
     pub(super) mobile_switcher_scroll: usize,
     pub(super) reveal_focused_workspace: bool,
     pub(super) reveal_mobile_workspace: bool,
@@ -1134,6 +1136,7 @@ impl ClientShellState {
             agent_scroll: 0,
             pending_agent_reveal: None,
             tab_scroll: 0,
+            tab_bar_status_rows: std::cell::Cell::new(1),
             mobile_switcher_scroll: 0,
             reveal_focused_workspace: true,
             reveal_mobile_workspace: false,
@@ -1293,16 +1296,26 @@ impl ClientShellState {
     }
 
     pub(super) fn layout(&self, cols: u16, rows: u16) -> ClientShellLayout {
-        self.config.layout(
-            cols,
-            rows,
-            self.sidebar_collapsed,
-            self.focused_tab_count(),
-            self.sidebar_width,
-            self.snapshot
-                .as_deref()
-                .is_some_and(|snapshot| !snapshot.tab_bar_right.is_empty()),
-        )
+        let layout = |height| {
+            self.config.layout(
+                cols,
+                rows,
+                self.sidebar_collapsed,
+                self.focused_tab_count(),
+                self.sidebar_width,
+                height,
+            )
+        };
+        let width = layout(1).tab_bar.width;
+        let height = self.snapshot.as_deref().map_or(1, |snapshot| {
+            render::tab_bar_height(
+                snapshot,
+                self.config.mouse_capture,
+                width,
+                &self.tab_bar_status_rows,
+            )
+        });
+        layout(height)
     }
 
     pub(crate) fn surface_size(&self, cols: u16, rows: u16) -> ClientSurfaceSize {

@@ -392,7 +392,7 @@ impl ClientShellConfig {
         sidebar_collapsed: bool,
         tab_count: usize,
         sidebar_width: u16,
-        status_row: bool,
+        tab_bar_height: u16,
     ) -> ClientShellLayout {
         if cols <= self.mobile_width_threshold {
             let header_height = rows.min(2);
@@ -420,10 +420,10 @@ impl ClientShellConfig {
         .min(cols.saturating_sub(1));
         let main = Rect::new(sidebar_width, 0, cols.saturating_sub(sidebar_width), rows);
         let show_tab_bar = rows > 1 && !(self.hide_tab_bar_when_single_tab && tab_count == 1);
-        // joaquin: with status segments the bar takes two rows: status on top, tabs below
-        // using the full width so every tab stays visible.
+        // joaquin: with status segments the bar takes as many rows as the status and the
+        // wrapped tabs need (see `tabs::tab_bar_height`), always leaving room for the panes.
         let tab_height = if show_tab_bar {
-            1 + u16::from(status_row && rows > 2)
+            tab_bar_height.clamp(1, (rows / 3).max(1))
         } else {
             0
         };
@@ -470,7 +470,7 @@ impl ClientShellConfig {
             .unwrap_or(self.sidebar_width)
             .clamp(min_width, max_width);
         let surface = self
-            .layout(cols, rows, sidebar_collapsed, 0, sidebar_width, false)
+            .layout(cols, rows, sidebar_collapsed, 0, sidebar_width, 1)
             .pane_surface;
         ClientSurfaceSize {
             cols: surface.width.max(1),

@@ -610,6 +610,8 @@ impl ClientShellState {
                     .position(|tab| tab.tab_id == *tab_id)
                     .map(|index| (index, *rect))
             })
+            // joaquin: tabs wrap onto several rows; work on the row under the pointer
+            .filter(|(_, rect)| rect.y == point.1)
             .collect::<Vec<_>>();
         let (first_index, first_rect) = *visible.first()?;
         let (last_index, last_rect) = *visible.last()?;
@@ -623,12 +625,12 @@ impl ClientShellState {
         if super::contains(self.hits.tab_scroll_right, point) {
             return Some(tabs.len());
         }
-        let left_edge = if first_index == 0 {
+        let left_edge = if first_index == 0 || self.hits.tab_scroll_left.width == 0 {
             first_rect.x
         } else {
             self.hits.tab_scroll_left.right()
         };
-        let right_edge = if last_index + 1 >= tabs.len() {
+        let right_edge = if last_index + 1 >= tabs.len() || self.hits.tab_scroll_right.width == 0 {
             last_rect.right()
         } else {
             self.hits.tab_scroll_right.x.saturating_sub(1)

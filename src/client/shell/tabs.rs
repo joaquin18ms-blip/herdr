@@ -17,7 +17,14 @@ pub(crate) fn render_tab_bar(
 ) {
     let palette = &config.palette;
     buffer.set_style(area, Style::default().bg(palette.panel_bg));
-    // joaquin: two-row bar = status row on top, tabs on the full-width row below.
+    // joaquin: with status segments the bar is status rows on top and the tabs below,
+    // wrapped onto as many rows as their full names need.
+    if area.height >= 2 && !snapshot.tab_bar_right.is_empty() {
+        *tab_scroll = 0;
+        *reveal_focused_tab = false;
+        render_wrapped_tab_bar(buffer, area, snapshot, config, tab_drag_insert_index, hits);
+        return;
+    }
     let (status_row, area) = if area.height >= 2 {
         (
             Some(Rect::new(area.x, area.y, area.width, 1)),
@@ -314,14 +321,35 @@ fn render_tab_bar_status(
     let Some((status, first)) = tab_bar_status_area(snapshot, area, own_row) else {
         return;
     };
+    render_status_segments(
+        buffer,
+        status.x,
+        area.y,
+        first..snapshot.tab_bar_right.len(),
+        snapshot,
+        palette,
+        hits,
+    );
+}
+
+/// Draws the status segments in `range` on row `y` starting at `x`, with their click areas.
+fn render_status_segments(
+    buffer: &mut Buffer,
+    mut x: u16,
+    y: u16,
+    range: std::ops::Range<usize>,
+    snapshot: &ClientShellSnapshot,
+    palette: &Palette,
+    hits: &mut ShellHitMap,
+) {
     let separator_width = display_width(&snapshot.tab_bar_right_separator);
-    let mut x = status.x;
-    for (index, segment) in snapshot.tab_bar_right.iter().enumerate().skip(first) {
+    let first = range.start;
+    for (index, segment) in snapshot.tab_bar_right.iter().enumerate().take(range.end).skip(first) {
         if index > first && separator_width > 0 {
             put_text(
                 buffer,
                 x,
-                area.y,
+                y,
                 separator_width,
                 &snapshot.tab_bar_right_separator,
                 Style::default().fg(palette.overlay0).bg(palette.panel_bg),
@@ -345,14 +373,264 @@ fn render_tab_bar_status(
                 Some('r') => style.fg(palette.red).add_modifier(Modifier::BOLD),
                 _ => style,
             };
-            put_text(buffer, x, area.y, piece_width, &piece, piece_style);
+            put_text(buffer, x, y, piece_width, &piece, piece_style);
             x = x.saturating_add(piece_width);
         }
         let width = x.saturating_sub(start);
         if let Some(command) = &segment.on_click {
             hits.status_clicks
-                .push((Rect::new(start, area.y, width, 1), command.clone()));
+                .push((Rect::new(start, y, width, 1), command.clone()));
         }
+    }
+}
+
+const MAX_TAB_ROWS: usize = 4;
+
+/// Width of the status segments in `range`, separators included.
+fn status_range_width(snapshot: &ClientShellSnapshot, range: std::ops::Range<usize>) -> u16 {
+    let segments = snapshot.tab_bar_right.get(range).unwrap_or_default();
+    let content = segments.iter().fold(0u16, |width, segment| {
+        width.saturating_add(display_width(&status_plain(&segment.text)))
+    });
+    content.saturating_add(
+        display_width(&snapshot.tab_bar_right_separator)
+            .saturating_mul(segments.len().saturating_sub(1).min(u16::MAX as usize) as u16),
+    )
+}
+
+/// joaquin: splits the status over `rows` rows, filled from the last segment backwards so the
+/// bottom row holds the rightmost ones. Top row first; what still does not fit drops out
+/// from the left.
+fn wrap_status(
+    snapshot: &ClientShellSnapshot,
+    width: u16,
+    rows: u16,
+) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    let mut end = snapshot.tab_bar_right.len();
+    for _ in 0..rows {
+        let mut start = end;
+        while start > 0 && status_range_width(snapshot, start - 1..end) <= width {
+            start -= 1;
+        }
+        out.push(start..end);
+        end = start;
+    }
+    out.reverse();
+    out
+}
+
+/// Width a tab wants: its whole name, plus room for the state mark even while it has none,
+/// so a conversation starting or finishing never re-wraps the bar.
+fn full_tab_width(snapshot: &ClientShellSnapshot, tab: &ClientShellTab) -> u16 {
+    let plain = display_width(&tab.label)
+        .saturating_add(if tab.zoomed { 2 } else { 0 })
+        .saturating_add(2);
+    plain
+        .max(display_width(&tab_label(snapshot, tab)))
+        .saturating_add(4)
+        .max(MIN_TAB_WIDTH)
+}
+
+/// Greedy wrap: indexes of the tabs on each row. `trailing` is the "+" button, kept on the
+/// last row.
+fn wrap_tabs(widths: &[u16], row_width: u16, trailing: u16) -> Vec<Vec<usize>> {
+    let mut rows = vec![Vec::new()];
+    let mut x = 0u16;
+    for (index, width) in widths.iter().copied().chain([trailing]).enumerate() {
+        if width == 0 {
+            continue;
+        }
+        let gap = u16::from(x > 0);
+        if x > 0 && x.saturating_add(gap).saturating_add(width) > row_width {
+            rows.push(Vec::new());
+            x = 0;
+        }
+        x = x.saturating_add(u16::from(x > 0)).saturating_add(width);
+        if index < widths.len() {
+            rows.last_mut().unwrap().push(index);
+        }
+    }
+    rows
+}
+
+/// Tab widths and rows for the wrapped bar. Full names when they fit in `MAX_TAB_ROWS`;
+/// otherwise the longest names are trimmed just enough to fit.
+fn wrapped_tabs(
+    snapshot: &ClientShellSnapshot,
+    mouse_chrome: bool,
+    row_width: u16,
+) -> (Vec<u16>, Vec<Vec<usize>>) {
+    const MIN_READABLE: u16 = 10;
+    let trailing = if mouse_chrome { NEW_TAB_WIDTH } else { 0 };
+    let full = snapshot
+        .tabs
+        .iter()
+        .filter(|tab| Some(tab.workspace_id.as_str()) == snapshot.focused_workspace_id.as_deref())
+        .map(|tab| full_tab_width(snapshot, tab).min(row_width.max(1)))
+        .collect::<Vec<_>>();
+    let longest = full.iter().copied().max().unwrap_or(0);
+    let capped = |cap: u16| full.iter().map(|w| (*w).min(cap)).collect::<Vec<_>>();
+    let cap = (MIN_READABLE..=longest)
+        .rev()
+        .find(|cap| wrap_tabs(&capped(*cap), row_width, trailing).len() <= MAX_TAB_ROWS)
+        .unwrap_or(MIN_READABLE.min(longest));
+    let widths = capped(cap);
+    let mut rows = wrap_tabs(&widths, row_width, trailing);
+    rows.truncate(MAX_TAB_ROWS);
+    (widths, rows)
+}
+
+/// joaquin: rows the bar needs at `width`: status rows + tab rows. `status_rows` remembers
+/// the last answer so a status that hovers around the edge does not make the panes jump.
+pub(crate) fn tab_bar_height(
+    snapshot: &ClientShellSnapshot,
+    mouse_chrome: bool,
+    width: u16,
+    status_rows: &std::cell::Cell<u16>,
+) -> u16 {
+    if snapshot.tab_bar_right.is_empty() || width == 0 {
+        return 1;
+    }
+    let total = status_segments_width(snapshot, 0);
+    let rows = if total > width || (status_rows.get() == 2 && total.saturating_add(12) > width) {
+        2
+    } else {
+        1
+    };
+    status_rows.set(rows);
+    rows + wrapped_tabs(snapshot, mouse_chrome, width).1.len() as u16
+}
+
+fn render_wrapped_tab_bar(
+    buffer: &mut Buffer,
+    area: Rect,
+    snapshot: &ClientShellSnapshot,
+    config: &ClientShellConfig,
+    tab_drag_insert_index: Option<usize>,
+    hits: &mut ShellHitMap,
+) {
+    let palette = &config.palette;
+    let mouse_chrome = config.mouse_capture;
+    let tabs = snapshot
+        .tabs
+        .iter()
+        .filter(|tab| Some(tab.workspace_id.as_str()) == snapshot.focused_workspace_id.as_deref())
+        .collect::<Vec<_>>();
+    let (widths, mut rows) = wrapped_tabs(snapshot, mouse_chrome, area.width);
+    rows.truncate(usize::from(area.height.saturating_sub(1)).max(1));
+    let tab_rows = rows.len() as u16;
+    let status_rows = area.height.saturating_sub(tab_rows);
+
+    // Status on top; when it has more rows than it needs, it sits on the lowest one.
+    hits.status_clicks.clear();
+    let needed = if status_segments_width(snapshot, 0) > area.width { 2 } else { 1 };
+    let used = status_rows.min(needed);
+    for (offset, range) in wrap_status(snapshot, area.width, used).into_iter().enumerate() {
+        let width = status_range_width(snapshot, range.clone());
+        let y = area.y + status_rows - used + offset as u16;
+        render_status_segments(
+            buffer,
+            area.right().saturating_sub(width),
+            y,
+            range,
+            snapshot,
+            palette,
+            hits,
+        );
+    }
+
+    let mut x = area.x;
+    let mut y = area.y + status_rows;
+    for (offset, row) in rows.iter().enumerate() {
+        x = area.x;
+        y = area.y + status_rows + offset as u16;
+        for &index in row {
+            let tab = tabs[index];
+            let width = widths[index].min(area.right().saturating_sub(x));
+            if width == 0 {
+                break;
+            }
+            let rect = Rect::new(x, y, width, 1);
+            let name = tab_label(snapshot, tab);
+            let style = tab_style(snapshot, tab, palette);
+            let padding = width.saturating_sub(display_width(&name));
+            let left = padding / 2;
+            let text = format!(
+                "{empty:left$}{name}{empty:right_padding$}",
+                empty = "",
+                left = left as usize,
+                right_padding = padding.saturating_sub(left) as usize,
+            );
+            put_text(buffer, rect.x, rect.y, rect.width, &text, style);
+            hits.tabs.push((rect, tab.tab_id.clone()));
+            x = x.saturating_add(width + 1);
+        }
+    }
+    if mouse_chrome {
+        // "+" after the last tab, or alone on the next row when it wrapped there.
+        if x.saturating_add(NEW_TAB_WIDTH) > area.right() && y + 1 < area.bottom() {
+            x = area.x;
+            y += 1;
+        }
+        hits.new_tab = Rect::new(
+            x.min(area.right()),
+            y,
+            area.right().saturating_sub(x).min(NEW_TAB_WIDTH),
+            1,
+        );
+        put_text(
+            buffer,
+            hits.new_tab.x,
+            y,
+            hits.new_tab.width,
+            " + ",
+            Style::default().fg(palette.overlay1).bg(palette.panel_bg),
+        );
+    }
+    if let Some(insert_index) = tab_drag_insert_index {
+        let at = |tab: &ClientShellTab| {
+            hits.tabs
+                .iter()
+                .find(|(_, id)| *id == tab.tab_id)
+                .map(|(rect, _)| *rect)
+        };
+        let spot = match tabs.get(insert_index) {
+            Some(tab) => at(tab).map(|rect| (rect.x.saturating_sub(u16::from(rect.x > area.x)), rect.y)),
+            None => tabs
+                .last()
+                .and_then(|tab| at(tab))
+                .map(|rect| (rect.right().min(area.right().saturating_sub(1)), rect.y)),
+        };
+        if let Some((ix, iy)) = spot {
+            put_text(buffer, ix, iy, 1, "│", Style::default().fg(palette.accent));
+        }
+    }
+}
+
+fn tab_style(snapshot: &ClientShellSnapshot, tab: &ClientShellTab, palette: &Palette) -> Style {
+    if let Some((_, color)) = tab_state(snapshot, tab) {
+        if tab.focused {
+            Style::default()
+                .fg(Color::Rgb(0x1e, 0x1e, 0x2e))
+                .bg(color)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(color).bg(palette.surface0)
+        }
+    } else if tab.focused {
+        let base = Style::default()
+            .fg(panel_contrast_fg(palette))
+            .bg(palette.accent);
+        if tab.custom_label {
+            base.add_modifier(Modifier::BOLD)
+        } else {
+            base
+        }
+    } else if tab.custom_label {
+        Style::default().fg(palette.overlay1).bg(palette.surface0)
+    } else {
+        Style::default().fg(palette.overlay0).bg(palette.surface0)
     }
 }
 
@@ -539,6 +817,16 @@ fn fit_tab_widths(widths: Vec<u16>, available: u16) -> Vec<u16> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wrap_tabs_moves_what_does_not_fit_to_the_next_row() {
+        // 3 tabs of 10 + separators = 32 > 25: two fit, the third wraps with the "+" button
+        assert_eq!(super::wrap_tabs(&[10, 10, 10], 25, 3), vec![vec![0, 1], vec![2]]);
+        // everything fits on one row
+        assert_eq!(super::wrap_tabs(&[10, 10], 25, 3), vec![vec![0, 1]]);
+        // only the "+" wraps: it gets a row of its own
+        assert_eq!(super::wrap_tabs(&[10, 10], 21, 3), vec![vec![0, 1], vec![]]);
+    }
+
     use super::{fit_tab_widths, max_tab_scroll};
 
     #[test]
