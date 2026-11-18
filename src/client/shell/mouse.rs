@@ -2584,7 +2584,16 @@ impl ClientShellState {
                         );
                         return;
                     }
-                    if hit.mouse_reporting && super::contains(hit.inner_rect, point) {
+                    // joaquin: shift+drag always selects in herdr itself, even over an app
+                    // that takes the mouse (Claude fullscreen, OpenClaw). WezTerm cmd+a sends
+                    // its drag with shift so the highlight works the same in every pane.
+                    let own_selection = mouse
+                        .modifiers
+                        .contains(crossterm::event::KeyModifiers::SHIFT);
+                    if hit.mouse_reporting
+                        && !own_selection
+                        && super::contains(hit.inner_rect, point)
+                    {
                         self.push_pane_mouse_event(&hit, mouse, mouse.modifiers, outcome);
                         self.pane_mouse_gesture = Some(ClientPaneMouseGesture {
                             last_position: self.pane_mouse_position(&hit, mouse),
@@ -2720,6 +2729,9 @@ impl ClientShellState {
     /// landed in to `$XDG_STATE_HOME/herdr/last-click`, so host-side shortcuts (WezTerm cmd+a)
     /// can act on wherever the user last clicked. Format: `col row x y width height`.
     fn record_last_click(&self, point: (u16, u16)) {
+        if cfg!(test) {
+            return; // tests click on fake panes; never touch the real file
+        }
         let Some(hit) = self
             .hits
             .panes

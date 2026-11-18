@@ -1694,3 +1694,34 @@ fn space_row_dragged_onto_a_pane_docks_its_agent_there() {
         Some(crate::api::schema::PaneDirection::Right)
     );
 }
+
+/// joaquin: WezTerm cmd+a sends a shift+drag. It must select in herdr itself even when the
+/// app in the pane takes the mouse, and stay highlighted with copy_on_select off.
+#[test]
+fn shift_drag_selects_in_herdr_over_a_mouse_reporting_pane() {
+    let mut config = Config::default();
+    config.ui.copy_on_select = false;
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
+    state.set_snapshot(Box::new(snapshot()));
+    let mut pane_surface = surface();
+    pane_surface.panes[0].mouse_reporting = true;
+    state.set_pane_surface(pane_surface);
+    state.compose(106, 20).expect("composed frame");
+    let pane = state.hits.panes[0].clone();
+    assert!(pane.mouse_reporting);
+    let mut send = |kind, col: u16| {
+        state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+            kind,
+            column: pane.inner_rect.x + col,
+            row: pane.inner_rect.y,
+            modifiers: KeyModifiers::SHIFT,
+        })])
+    };
+    send(MouseEventKind::Down(MouseButton::Left), 0);
+    send(MouseEventKind::Drag(MouseButton::Left), 5);
+    send(MouseEventKind::Up(MouseButton::Left), 5);
+    assert!(
+        state.selection.as_ref().is_some_and(|selection| selection.is_visible()),
+        "shift+drag must leave a herdr selection"
+    );
+}
