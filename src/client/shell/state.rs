@@ -545,6 +545,8 @@ pub(super) struct ClientWorktreeRemoveOverlay {
 pub(super) enum ClientContextMenuAction {
     Rename,
     Close,
+    /// joaquin: pestana como no leida otra vez.
+    MarkUnread,
     NewWorktree,
     OpenWorktree,
     RemoveWorktree,

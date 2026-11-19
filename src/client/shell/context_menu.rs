@@ -45,6 +45,7 @@ impl ClientContextMenuOverlay {
                 item("New tab", Action::NewTab),
                 item("Rename", Action::Rename),
                 item("Close", Action::Close),
+                item("Mark as unread", Action::MarkUnread),
             ],
             ClientContextMenuTarget::Pane {
                 source_pane_id,
@@ -530,6 +531,14 @@ impl ClientShellState {
             }
             ClientContextMenuAction::Close => {
                 self.request_tab_close(tab_id, outcome);
+            }
+            ClientContextMenuAction::MarkUnread => {
+                self.push_endpoint_method(
+                    crate::api::schema::Method::TabMarkUnread(crate::api::schema::TabTarget {
+                        tab_id,
+                    }),
+                    outcome,
+                );
             }
             _ => {}
         }

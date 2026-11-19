@@ -115,6 +115,9 @@ pub enum Method {
     TabMove(TabMoveParams),
     #[serde(rename = "tab.close")]
     TabClose(TabTarget),
+    /// joaquin: vuelve a poner la pestana como no leida (verde con ✓ si el agente termino).
+    #[serde(rename = "tab.mark_unread")]
+    TabMarkUnread(TabTarget),
     #[serde(rename = "agent.list")]
     AgentList(EmptyParams),
     #[serde(rename = "agent.get")]

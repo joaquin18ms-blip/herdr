@@ -44,6 +44,7 @@ const CLIENT_SHELL_METHODS: &[&str] = &[
     "tab.close",
     "tab.create",
     "tab.focus",
+    "tab.mark_unread",
     "tab.move",
     "tab.rename",
     "workspace.close",

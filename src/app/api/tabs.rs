@@ -213,6 +213,27 @@ impl App {
         encode_success(id, ResponseResult::TabList { tabs })
     }
 
+    /// joaquin: marca la pestana como no leida (todos sus paneles `seen = false`). Si el
+    /// agente ya termino vuelve a salir verde con ✓ hasta que la abras de nuevo.
+    pub(super) fn handle_tab_mark_unread(&mut self, id: String, target: TabTarget) -> String {
+        let Some((ws_idx, tab_idx)) = self.parse_tab_id(&target.tab_id) else {
+            return tab_not_found(id, &target.tab_id);
+        };
+        let Some(tab) = self
+            .state
+            .workspaces
+            .get_mut(ws_idx)
+            .and_then(|ws| ws.tabs.get_mut(tab_idx))
+        else {
+            return tab_not_found(id, &target.tab_id);
+        };
+        for pane in tab.panes.values_mut() {
+            pane.seen = false;
+        }
+        let tab = self.tab_info(ws_idx, tab_idx).unwrap();
+        encode_success(id, ResponseResult::TabInfo { tab })
+    }
+
     pub(super) fn handle_tab_close(&mut self, id: String, target: TabTarget) -> String {
         let Some((ws_idx, tab_idx)) = self.parse_tab_id(&target.tab_id) else {
             return tab_not_found(id, &target.tab_id);
@@ -327,6 +348,35 @@ mod tests {
         config::{Config, ShellModeConfig},
         workspace::Workspace,
     };
+
+    #[test]
+    fn api_tab_mark_unread_clears_seen_on_every_pane() {
+        let event_hub = crate::api::EventHub::default();
+        let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            &Config::default(),
+            crate::app::AppPolicy::TEST,
+            None,
+            api_rx,
+            event_hub,
+        );
+        app.state.workspaces = vec![Workspace::test_new("tabs")];
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        for pane in app.state.workspaces[0].tabs[0].panes.values_mut() {
+            pane.seen = true;
+        }
+        let tab_id = app.public_tab_id(0, 0).unwrap();
+
+        let response = app.handle_tab_mark_unread("req".into(), TabTarget { tab_id });
+
+        let success: SuccessResponse = serde_json::from_str(&response).unwrap();
+        assert!(matches!(success.result, ResponseResult::TabInfo { .. }));
+        assert!(app.state.workspaces[0].tabs[0]
+            .panes
+            .values()
+            .all(|pane| !pane.seen));
+    }
 
     #[test]
     fn api_tab_close_last_tab_closes_workspace_and_emits_both_events() {
