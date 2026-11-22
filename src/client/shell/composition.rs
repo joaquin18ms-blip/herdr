@@ -469,6 +469,23 @@ impl ClientShellState {
             frame.replace_from_ratatui_buffer_preserving_effects(&composed, cursor);
         }
         self.render_link_hover(&mut frame, &mut occlusion);
+        if let Some(editor) = self.cuadro.as_mut() {
+            let inner = self
+                .hits
+                .panes
+                .iter()
+                .find(|hit| hit.pane_id == editor.pane_id())
+                .map(|hit| hit.inner_rect);
+            if let Some(inner) = inner {
+                let mut composed = frame.to_ratatui_buffer()?;
+                let cursor = editor.render(&mut composed, inner, &self.config.palette);
+                occlusion.cover(editor.area());
+                frame.replace_from_ratatui_buffer_preserving_effects(&composed, cursor);
+            } else if let Some(editor) = self.cuadro.take() {
+                // El panel ya no esta en pantalla: guardar borrador y cerrar.
+                editor.save(false);
+            }
+        }
         if self.mode == ClientShellMode::Copy {
             frame.cursor = None;
             if let Some(copy_mode) = self.copy_mode.as_ref() {

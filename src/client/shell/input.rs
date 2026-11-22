@@ -136,7 +136,10 @@ impl ClientShellState {
 
     /// A raw 0x08 (or ESC 0x08) from a host whose erase character is `^H` is
     /// its Backspace key (#3244).
-    fn host_erase_key(&self, key: crate::input::TerminalKey) -> crate::input::TerminalKey {
+    pub(super) fn host_erase_key(
+        &self,
+        key: crate::input::TerminalKey,
+    ) -> crate::input::TerminalKey {
         if !self.host_erase_is_ctrl_h {
             return key;
         }
@@ -234,6 +237,9 @@ impl ClientShellState {
                 },
                 other => other,
             };
+            if self.handle_cuadro_event(&event, &mut outcome) {
+                continue;
+            }
             if self.handle_machine_badge_event(&event, &mut outcome) {
                 continue;
             }
