@@ -481,9 +481,10 @@ impl ClientShellState {
                 let cursor = editor.render(&mut composed, inner, &self.config.palette);
                 occlusion.cover(editor.area());
                 frame.replace_from_ratatui_buffer_preserving_effects(&composed, cursor);
-            } else if let Some(editor) = self.cuadro.take() {
+            } else if let Some(mut editor) = self.cuadro.take() {
                 // El panel ya no esta en pantalla: guardar borrador y cerrar.
                 editor.save(false);
+                super::cuadro::set_open_marker(None);
             }
         }
         if self.mode == ClientShellMode::Copy {

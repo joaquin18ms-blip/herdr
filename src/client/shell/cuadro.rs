@@ -1,17 +1,20 @@
 //! Cuadro editable inline: cuando un agente imprime un texto entre las marcas
 //! `✎ cuadro <id>` y `✎ fin <id>` (y el texto exacto esta en
 //! ~/.cache/cuadro/<id>.txt), un clic sobre esas filas abre un editor encima de
-//! ellas mismas. Ctrl+Q (o ⌘C) copia todo, guarda la version final y cierra.
-//! Esc cierra guardando el borrador, sin copiar.
+//! ellas mismas. Boton "Copiar" o Ctrl+Q: copia todo, guarda la version final y
+//! cierra. ⌘C copia todo y deja el cuadro abierto. ⌘A selecciona todo.
+//! Esc o clic afuera cierra guardando el borrador, sin copiar.
+//! Mientras esta abierto existe ~/.cache/cuadro/.abierto (WezTerm lo mira para ⌘A).
 
 use super::*;
 use crate::raw_input::RawInputEvent;
 use crossterm::event::{KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use unicode_segmentation::UnicodeSegmentation;
 
-const START_MARK: &str = "✎ cuadro ";
-const END_MARK: &str = "✎ fin ";
-const HELP: &str = " Ctrl+Q o ⌘C copia y cierra · Esc cierra sin copiar ";
+const START_MARK: &str = "cuadro";
+const END_MARK: &str = "fin";
+const BUTTON: &str = " Copiar ";
+const HELP: &str = " ⌘C copia · ⌘A todo · Esc cierra ";
 
 #[derive(Debug, Clone)]
 pub(super) struct CuadroEditor {
@@ -28,6 +31,12 @@ pub(super) struct CuadroEditor {
     scroll: usize,
     /// Area dibujada en el ultimo compose (pantalla).
     area: Rect,
+    /// Boton "Copiar" dibujado en el borde de abajo (pantalla).
+    copy_button: Rect,
+    /// ⌘A: todo el texto seleccionado; escribir lo reemplaza.
+    select_all: bool,
+    /// Ultima version copiada (para no repetirla en el historial).
+    last_copied: Option<String>,
 }
 
 #[cfg(test)]
@@ -52,14 +61,27 @@ fn valid_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Devuelve el id de la marca `mark` si la fila la contiene.
+/// Devuelve el id de la marca `✎ <mark> <id>` si la fila la contiene. Tolera
+/// espacios de mas (un ✎ que la terminal dibuja ancho deja una celda vacia).
 fn marker_id(row: &str, mark: &str) -> Option<String> {
-    let start = row.find(mark)? + mark.len();
-    let id: String = row[start..]
-        .chars()
-        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .collect();
-    valid_id(&id).then_some(id)
+    for (index, _) in row.match_indices('✎') {
+        let rest = row[index + '✎'.len_utf8()..].trim_start();
+        let Some(rest) = rest.strip_prefix(mark) else {
+            continue;
+        };
+        if !rest.starts_with(char::is_whitespace) {
+            continue;
+        }
+        let id: String = rest
+            .trim_start()
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        if valid_id(&id) {
+            return Some(id);
+        }
+    }
+    None
 }
 
 /// Busca la zona del cuadro que contiene la fila `click` dentro de `rows`
@@ -125,6 +147,9 @@ impl CuadroEditor {
             col,
             scroll: 0,
             area: Rect::default(),
+            copy_button: Rect::default(),
+            select_all: false,
+            last_copied: None,
         }
     }
 
@@ -140,7 +165,18 @@ impl CuadroEditor {
         self.lines.join("\n")
     }
 
+    fn clear_selection_text(&mut self) {
+        if self.select_all {
+            self.select_all = false;
+            self.lines = vec![String::new()];
+            self.row = 0;
+            self.col = 0;
+            self.scroll = 0;
+        }
+    }
+
     fn insert(&mut self, text: &str) {
+        self.clear_selection_text();
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let mut parts = text.split('\n');
         if let Some(first) = parts.next() {
@@ -181,6 +217,10 @@ impl CuadroEditor {
     }
 
     fn backspace(&mut self) {
+        if self.select_all {
+            self.clear_selection_text();
+            return;
+        }
         if self.col > 0 {
             let start = self.prev_boundary();
             self.lines[self.row].replace_range(start..self.col, "");
@@ -194,6 +234,10 @@ impl CuadroEditor {
     }
 
     fn delete(&mut self) {
+        if self.select_all {
+            self.clear_selection_text();
+            return;
+        }
         if self.col < self.lines[self.row].len() {
             let end = self.next_boundary();
             self.lines[self.row].replace_range(self.col..end, "");
@@ -282,16 +326,28 @@ impl CuadroEditor {
         }
     }
 
-    /// Devuelve true si el editor sigue abierto. `action` dice si hay que copiar.
     fn handle_key(&mut self, key: &crate::input::TerminalKey) -> Option<CuadroAction> {
         if key.kind == KeyEventKind::Release {
             return None;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let sup = key.modifiers.contains(KeyModifiers::SUPER);
+        let movement = matches!(
+            key.code,
+            KeyCode::Left
+                | KeyCode::Right
+                | KeyCode::Up
+                | KeyCode::Down
+                | KeyCode::Home
+                | KeyCode::End
+        ) || (ctrl && matches!(key.code, KeyCode::Char('a') | KeyCode::Char('e')));
+        if movement {
+            self.select_all = false;
+        }
         match key.code {
             KeyCode::Char('q') | KeyCode::Char('Q') if ctrl => return Some(CuadroAction::Copy),
-            KeyCode::Char('c') | KeyCode::Char('C') if sup => return Some(CuadroAction::Copy),
+            KeyCode::Char('c') | KeyCode::Char('C') if sup => return Some(CuadroAction::CopyKeep),
+            KeyCode::Char('a') | KeyCode::Char('A') if sup => self.select_all = true,
             KeyCode::Esc => return Some(CuadroAction::Close),
             KeyCode::Enter => self.insert("\n"),
             KeyCode::Backspace => self.backspace(),
@@ -372,9 +428,32 @@ impl CuadroEditor {
             .title(ratatui::text::Line::styled(
                 title,
                 border.add_modifier(Modifier::BOLD),
-            ))
-            .title_bottom(ratatui::text::Line::styled(HELP, border));
+            ));
         ratatui::widgets::Widget::render(block, area, buffer);
+        // Borde de abajo: boton "Copiar" + ayuda.
+        let bottom = area.bottom() - 1;
+        let button_width = render::display_width(BUTTON).min(area.width.saturating_sub(4));
+        self.copy_button = Rect::new(area.x + 2, bottom, button_width, 1);
+        render::put_text(
+            buffer,
+            self.copy_button.x,
+            bottom,
+            button_width,
+            BUTTON,
+            Style::default()
+                .fg(bg)
+                .bg(palette.accent)
+                .add_modifier(Modifier::BOLD),
+        );
+        let help_x = self.copy_button.right() + 1;
+        render::put_text(
+            buffer,
+            help_x,
+            bottom,
+            area.right().saturating_sub(help_x + 1),
+            HELP,
+            border,
+        );
         let content = Rect::new(
             area.x + 2,
             area.y + 1,
@@ -390,13 +469,18 @@ impl CuadroEditor {
             self.scroll = cursor_visual + 1 - rows;
         }
         self.scroll = self.scroll.min(segments.len().saturating_sub(rows));
+        let line_style = if self.select_all {
+            Style::default().fg(bg).bg(palette.accent)
+        } else {
+            text_style
+        };
         for (i, (line, start, end)) in segments.iter().skip(self.scroll).take(rows).enumerate() {
             buffer.set_stringn(
                 content.x,
                 content.y + i as u16,
                 &self.lines[*line][*start..*end],
                 usize::from(content.width),
-                text_style,
+                line_style,
             );
         }
         let y = content.y + (cursor_visual - self.scroll) as u16;
@@ -410,6 +494,7 @@ impl CuadroEditor {
     }
 
     fn click(&mut self, column: u16, row: u16) {
+        self.select_all = false;
         let area = self.area;
         let content = Rect::new(
             area.x + 2,
@@ -433,7 +518,7 @@ impl CuadroEditor {
         }
     }
 
-    pub(super) fn save(&self, copied: bool) {
+    pub(super) fn save(&mut self, copied: bool) {
         let Some(dir) = cuadro_dir() else { return };
         let text = self.text();
         let _ = std::fs::write(dir.join(format!("{}.txt", self.id)), format!("{text}\n"));
@@ -441,6 +526,11 @@ impl CuadroEditor {
             return;
         }
         copy_to_clipboard(&text);
+        debug_log(&format!("copiado {} ({} bytes)", self.id, text.len()));
+        if self.last_copied.as_deref() == Some(text.as_str()) {
+            return;
+        }
+        self.last_copied = Some(text.clone());
         let date = std::process::Command::new("date")
             .arg("+%Y-%m-%d %H:%M")
             .output()
@@ -457,13 +547,41 @@ impl CuadroEditor {
         }
         let pending = dir.join("pendiente").join(self.pane_id.replace(':', "_"));
         if std::fs::create_dir_all(&pending).is_ok() {
-            let stamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs());
+            // Un archivo por cuadro: copiar otra vez reemplaza la version anterior.
             let _ = std::fs::write(
-                pending.join(format!("{stamp}-{}.txt", self.id)),
+                pending.join(format!("{}.txt", self.id)),
                 format!("Titulo: {}\n{text}\n", self.title),
             );
+        }
+    }
+}
+
+/// Bitacora corta para diagnosticar (~/.cache/cuadro/.log).
+fn debug_log(message: &str) {
+    let Some(dir) = cuadro_dir() else { return };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if let Ok(mut log) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(".log"))
+    {
+        use std::io::Write;
+        let _ = writeln!(log, "{stamp} {message}");
+    }
+}
+
+/// ~/.cache/cuadro/.abierto existe mientras hay un cuadro abierto (WezTerm: ⌘A).
+pub(super) fn set_open_marker(pane_id: Option<&str>) {
+    let Some(dir) = cuadro_dir() else { return };
+    let path = dir.join(".abierto");
+    match pane_id {
+        Some(pane_id) => {
+            let _ = std::fs::write(path, format!("{pane_id}\n"));
+        }
+        None => {
+            let _ = std::fs::remove_file(path);
         }
     }
 }
@@ -489,7 +607,10 @@ fn copy_to_clipboard(text: &str) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CuadroAction {
     Edited,
+    /// Copiar y cerrar (boton, Ctrl+Q).
     Copy,
+    /// Copiar y dejar abierto (⌘C).
+    CopyKeep,
     Close,
 }
 
@@ -533,12 +654,24 @@ impl ClientShellState {
         };
         let click = usize::from(row - hit.inner_rect.y);
         let Some((id, top, bottom)) = find_region(&rows, click) else {
+            if rows.iter().any(|r| r.contains('✎')) {
+                let marks: Vec<&str> = rows
+                    .iter()
+                    .filter(|r| r.contains('✎'))
+                    .map(|r| r.trim())
+                    .collect();
+                debug_log(&format!(
+                    "clic fila {click} en {} sin cuadro; marcas: {marks:?}",
+                    hit.pane_id
+                ));
+            }
             return false;
         };
         let Some(dir) = cuadro_dir() else {
             return false;
         };
         let Ok(text) = std::fs::read_to_string(dir.join(format!("{id}.txt"))) else {
+            debug_log(&format!("clic en cuadro {id}: falta {id}.txt"));
             return false;
         };
         let title = std::fs::read_to_string(dir.join(format!("{id}.title")))
@@ -547,26 +680,42 @@ impl ClientShellState {
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| "Mensaje".to_owned());
         self.cuadro = Some(CuadroEditor::new(
-            id,
+            id.clone(),
             title,
             hit.pane_id.clone(),
             &text,
             top as u16,
             (bottom - top + 1) as u16,
         ));
+        set_open_marker(Some(&hit.pane_id));
+        debug_log(&format!("abierto {id} en {}", hit.pane_id));
         true
     }
 
+    fn show_cuadro_copied(&mut self) {
+        self.copy_feedback = Some(crate::app::state::CopyFeedback {
+            message: "Copiado ✓".to_owned(),
+        });
+        self.copy_feedback_deadline =
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+    }
+
     fn close_cuadro(&mut self, copy: bool, outcome: &mut ClientShellInput) {
-        if let Some(editor) = self.cuadro.take() {
+        if let Some(mut editor) = self.cuadro.take() {
             editor.save(copy);
+            set_open_marker(None);
+            debug_log(&format!("cerrado {}", editor.id));
             if copy {
-                self.copy_feedback = Some(crate::app::state::CopyFeedback {
-                    message: "Copiado ✓".to_owned(),
-                });
-                self.copy_feedback_deadline =
-                    Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+                self.show_cuadro_copied();
             }
+        }
+        outcome.repaint = true;
+    }
+
+    fn copy_cuadro_keep_open(&mut self, outcome: &mut ClientShellInput) {
+        if let Some(editor) = self.cuadro.as_mut() {
+            editor.save(true);
+            self.show_cuadro_copied();
         }
         outcome.repaint = true;
     }
@@ -602,6 +751,7 @@ impl ClientShellState {
                     .and_then(|editor| editor.handle_key(&key))
                 {
                     Some(CuadroAction::Copy) => self.close_cuadro(true, outcome),
+                    Some(CuadroAction::CopyKeep) => self.copy_cuadro_keep_open(outcome),
                     Some(CuadroAction::Close) => self.close_cuadro(false, outcome),
                     Some(CuadroAction::Edited) => outcome.repaint = true,
                     None => {}
@@ -620,11 +770,19 @@ impl ClientShellState {
                 outcome.repaint = true;
             }
             RawInputEvent::Mouse(mouse) => {
+                let point = (mouse.column, mouse.row);
                 let inside = self
                     .cuadro
                     .as_ref()
-                    .is_some_and(|editor| contains(editor.area, (mouse.column, mouse.row)));
+                    .is_some_and(|editor| contains(editor.area, point));
+                let on_button = self
+                    .cuadro
+                    .as_ref()
+                    .is_some_and(|editor| contains(editor.copy_button, point));
                 match mouse.kind {
+                    MouseEventKind::Down(MouseButton::Left) if on_button => {
+                        self.close_cuadro(true, outcome)
+                    }
                     MouseEventKind::Down(MouseButton::Left) if inside => {
                         if let Some(editor) = self.cuadro.as_mut() {
                             editor.click(mouse.column, mouse.row);
@@ -671,6 +829,43 @@ mod tests {
         assert_eq!(find_region(&r, 4), Some(("ab12".into(), 1, 4)));
         assert_eq!(find_region(&r, 0), None);
         assert_eq!(find_region(&r, 5), None);
+    }
+
+    #[test]
+    fn markers_tolerate_wide_pencil_and_claude_code_indent() {
+        // Como se ve en un panel de Claude Code (herdr pane read --source visible).
+        let r = rows(&[
+            "  Haz clic sobre este cuadro:",
+            "",
+            "  ✎ cuadro yl0ur0",
+            "  Hola! Haz clic aquí y edítame.",
+            "  ✎  fin yl0ur0",
+        ]);
+        assert_eq!(find_region(&r, 3), Some(("yl0ur0".into(), 2, 4)));
+        assert_eq!(
+            marker_id("│ ✎   cuadro ab1 │", START_MARK),
+            Some("ab1".into())
+        );
+        assert_eq!(marker_id("✎ cuadroab1", START_MARK), None);
+        assert_eq!(marker_id("✎ fin ab1", START_MARK), None);
+    }
+
+    #[test]
+    fn select_all_replaces_on_type_and_clears_on_backspace() {
+        let mut e = editor("uno\ndos");
+        e.select_all = true;
+        e.insert("nuevo");
+        assert_eq!(e.text(), "nuevo");
+        assert!(!e.select_all);
+        e.select_all = true;
+        e.backspace();
+        assert_eq!(e.text(), "");
+        e.insert("a\nb");
+        e.select_all = true;
+        let left = crate::input::TerminalKey::new(KeyCode::Left, KeyModifiers::empty());
+        e.handle_key(&left);
+        assert!(!e.select_all);
+        assert_eq!(e.text(), "a\nb");
     }
 
     #[test]
