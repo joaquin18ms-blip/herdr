@@ -478,12 +478,18 @@ impl ClientShellState {
                 .map(|hit| hit.inner_rect);
             if let Some(inner) = inner {
                 let mut composed = frame.to_ratatui_buffer()?;
-                let cursor = editor.render(&mut composed, inner, &self.config.palette);
+                let mut cursor = editor.render(&mut composed, inner, &self.config.palette);
+                if let Some((start, end)) = self.pending_cuadro_drag.take() {
+                    // Arrastre que abrio la caja: ya se conoce el area.
+                    editor.apply_drag(start, end);
+                    composed = frame.to_ratatui_buffer()?;
+                    cursor = editor.render(&mut composed, inner, &self.config.palette);
+                }
                 occlusion.cover(editor.area());
                 frame.replace_from_ratatui_buffer_preserving_effects(&composed, cursor);
             } else if let Some(mut editor) = self.cuadro.take() {
                 // El panel ya no esta en pantalla: guardar borrador y cerrar.
-                editor.save(false);
+                editor.save(None);
                 super::cuadro::set_open_marker(None);
             }
         }
