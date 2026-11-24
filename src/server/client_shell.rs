@@ -111,6 +111,7 @@ pub(super) fn snapshot_with_completions(
             let tab_id = tab.tab_id;
             // joaquin: una pestana dividida dice arriba que otras conversaciones lleva dentro.
             let mut also: Vec<String> = Vec::new();
+            let mut also_panes: Vec<String> = Vec::new();
             if state.panes.len() > 1 {
                 for pane_id in state.layout.pane_ids() {
                     let Some(terminal) = state
@@ -135,11 +136,19 @@ pub(super) fn snapshot_with_completions(
                     };
                     if name != tab.label && !also.contains(&name) {
                         also.push(name);
+                        also_panes.push(
+                            ws.public_pane_number(pane_id)
+                                .map(|number| {
+                                    crate::workspace::public_pane_id_for_number(&ws.id, number)
+                                })
+                                .unwrap_or_default(),
+                        );
                     }
                 }
             }
             protocol::ClientShellTab {
                 also,
+                also_panes,
                 focused: focused_tab_id.as_deref() == Some(tab_id.as_str()),
                 tab_id,
                 workspace_id: tab.workspace_id,

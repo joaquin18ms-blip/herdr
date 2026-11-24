@@ -49,6 +49,7 @@ pub(super) fn snapshot() -> ClientShellSnapshot {
             label: "1".into(),
             custom_label: false,
             also: Vec::new(),
+            also_panes: Vec::new(),
             zoomed: false,
             focused: true,
             agent_status: AgentStatus::Idle,

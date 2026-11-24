@@ -114,7 +114,6 @@ pub(crate) fn render_tab_bar(
     let mut first_visible = None;
     let mut last_visible = None;
     for (index, tab) in tabs.iter().enumerate().skip(*tab_scroll) {
-        let name = tab_label(snapshot, tab);
         let desired = desired_widths[index];
         let remaining = tab_right.saturating_sub(x);
         let width = desired.min(remaining);
@@ -122,39 +121,7 @@ pub(crate) fn render_tab_bar(
             break;
         }
         let rect = Rect::new(x, area.y, width, 1);
-        let state = tab_state(snapshot, tab);
-        let style = if let Some((_, color)) = state {
-            if tab.focused {
-                Style::default()
-                    .fg(Color::Rgb(0x1e, 0x1e, 0x2e))
-                    .bg(color)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(color).bg(palette.surface0)
-            }
-        } else if tab.focused {
-            let base = Style::default()
-                .fg(panel_contrast_fg(palette))
-                .bg(palette.accent);
-            if tab.custom_label {
-                base.add_modifier(Modifier::BOLD)
-            } else {
-                base
-            }
-        } else if tab.custom_label {
-            Style::default().fg(palette.overlay1).bg(palette.surface0)
-        } else {
-            Style::default().fg(palette.overlay0).bg(palette.surface0)
-        };
-        let padding = width.saturating_sub(display_width(&name));
-        let left = padding / 2;
-        let text = format!(
-            "{empty:left$}{name}{empty:right_padding$}",
-            empty = "",
-            left = left as usize,
-            right_padding = padding.saturating_sub(left) as usize,
-        );
-        put_text(buffer, rect.x, rect.y, rect.width, &text, style);
+        put_tab(buffer, rect, snapshot, tab, palette);
         hits.tabs.push((rect, tab.tab_id.clone()));
         first_visible.get_or_insert(index);
         last_visible = Some(index);
@@ -432,7 +399,8 @@ fn wrap_status(
 /// Width a tab wants: its whole name, plus room for the state mark even while it has none,
 /// so a conversation starting or finishing never re-wraps the bar.
 fn full_tab_width(snapshot: &ClientShellSnapshot, tab: &ClientShellTab) -> u16 {
-    let plain = display_width(&tab_name(tab)).saturating_add(2);
+    let marks = 2 * (1 + tab.also.len().min(100) as u16);
+    let plain = display_width(&tab_name(tab)).saturating_add(marks);
     plain
         .max(display_width(&tab_label(snapshot, tab)))
         .saturating_add(4)
@@ -559,17 +527,7 @@ fn render_wrapped_tab_bar(
                 break;
             }
             let rect = Rect::new(x, y, width, 1);
-            let name = tab_label(snapshot, tab);
-            let style = tab_style(snapshot, tab, palette);
-            let padding = width.saturating_sub(display_width(&name));
-            let left = padding / 2;
-            let text = format!(
-                "{empty:left$}{name}{empty:right_padding$}",
-                empty = "",
-                left = left as usize,
-                right_padding = padding.saturating_sub(left) as usize,
-            );
-            put_text(buffer, rect.x, rect.y, rect.width, &text, style);
+            put_tab(buffer, rect, snapshot, tab, palette);
             hits.tabs.push((rect, tab.tab_id.clone()));
             x = x.saturating_add(width + 1);
         }
@@ -615,8 +573,36 @@ fn render_wrapped_tab_bar(
     }
 }
 
-fn tab_style(snapshot: &ClientShellSnapshot, tab: &ClientShellTab, palette: &Palette) -> Style {
-    if let Some((_, color)) = tab_state(snapshot, tab) {
+/// joaquin: dibuja la pestana centrada; si esta dividida, cada nombre va con el color y
+/// la marca del estado de su propio cuadro.
+fn put_tab(
+    buffer: &mut Buffer,
+    rect: Rect,
+    snapshot: &ClientShellSnapshot,
+    tab: &ClientShellTab,
+    palette: &Palette,
+) {
+    let mut segments = tab_segments(snapshot, tab);
+    let used = segments
+        .iter()
+        .fold(0u16, |width, (text, _)| width.saturating_add(display_width(text)));
+    let padding = rect.width.saturating_sub(used);
+    let left = usize::from(padding / 2);
+    let right = usize::from(padding) - left;
+    segments[0].0.insert_str(0, &" ".repeat(left));
+    if let Some((text, _)) = segments.last_mut() {
+        text.push_str(&" ".repeat(right));
+    }
+    let mut x = rect.x;
+    for (text, state) in segments {
+        let width = display_width(&text).min(rect.right().saturating_sub(x));
+        put_text(buffer, x, rect.y, width, &text, segment_style(tab, state, palette));
+        x = x.saturating_add(width);
+    }
+}
+
+fn segment_style(tab: &ClientShellTab, state: Option<(char, Color)>, palette: &Palette) -> Style {
+    if let Some((_, color)) = state {
         if tab.focused {
             Style::default()
                 .fg(Color::Rgb(0x1e, 0x1e, 0x2e))
@@ -772,24 +758,60 @@ fn tab_name(tab: &ClientShellTab) -> String {
 }
 
 fn tab_label(snapshot: &ClientShellSnapshot, tab: &ClientShellTab) -> String {
-    let label = tab_name(tab);
-    match tab_state(snapshot, tab) {
-        Some((mark, _)) => format!("{mark} {label}"),
-        None => label,
+    tab_segments(snapshot, tab)
+        .into_iter()
+        .map(|(text, _)| text)
+        .collect()
+}
+
+/// joaquin: las partes del nombre de la pestana con el estado de cada una. Dividida: el
+/// nombre de la pestana lleva el estado de sus cuadros y cada conversacion de `also` el
+/// del suyo. Sin dividir (o con un server viejo que no manda `also_panes`): una sola parte.
+fn tab_segments(
+    snapshot: &ClientShellSnapshot,
+    tab: &ClientShellTab,
+) -> Vec<(String, Option<(char, Color)>)> {
+    let marked = |name: &str, state: Option<(char, Color)>| match state {
+        Some((mark, _)) => format!("{mark} {name}"),
+        None => name.to_string(),
+    };
+    let agents = snapshot
+        .agents
+        .iter()
+        .filter(|agent| agent.tab_id == tab.tab_id)
+        .collect::<Vec<_>>();
+    if tab.also.is_empty() || tab.also_panes.len() != tab.also.len() {
+        let state = agents_state(&agents);
+        return vec![(marked(&tab_name(tab), state), state)];
     }
+    let own = agents
+        .iter()
+        .copied()
+        .filter(|agent| !tab.also_panes.contains(&agent.pane_id))
+        .collect::<Vec<_>>();
+    let state = agents_state(&own);
+    let mut segments = vec![(marked(&tab.label, state), state)];
+    for (name, pane_id) in tab.also.iter().zip(&tab.also_panes) {
+        let pane = agents
+            .iter()
+            .copied()
+            .filter(|agent| agent.pane_id == *pane_id)
+            .collect::<Vec<_>>();
+        let state = agents_state(&pane);
+        segments.push((format!(" + {}", marked(name, state)), state));
+    }
+    if tab.zoomed {
+        segments.last_mut().unwrap().0.push_str(" Z");
+    }
+    segments
 }
 
 /// Marca y color del estado de la conversacion: rojo error, celeste te espera,
 /// amarillo corriendo, verde lista sin leer. `None` (gris, sin marca) si ya se
 /// leyo o no hay agente. Radar sostiene `title_done` y `title_blocked` hasta que
 /// se abre la pestana o el agente sigue; el estado del server los suelta antes.
-fn tab_state(snapshot: &ClientShellSnapshot, tab: &ClientShellTab) -> Option<(char, Color)> {
+fn agents_state(agents: &[&crate::protocol::ClientShellAgent]) -> Option<(char, Color)> {
     use crate::api::schema::AgentStatus;
-    let agents = snapshot
-        .agents
-        .iter()
-        .filter(|agent| agent.tab_id == tab.tab_id)
-        .collect::<Vec<_>>();
     let any = |status: AgentStatus| agents.iter().any(|agent| agent.agent_status == status);
     let has_token = |token: &str| {
         agents
@@ -854,6 +876,7 @@ mod tests {
             label: "meta whatsapp".into(),
             custom_label: true,
             also: vec!["llama pachalabs.com".into()],
+            also_panes: Vec::new(),
             zoomed: false,
             focused: false,
             agent_status: crate::api::schema::AgentStatus::Idle,
@@ -861,6 +884,52 @@ mod tests {
         assert_eq!(super::tab_name(&tab), "meta whatsapp + llama pachalabs.com");
         tab.also.clear();
         assert_eq!(super::tab_name(&tab), "meta whatsapp");
+    }
+
+    #[test]
+    fn split_tab_colors_each_name_by_its_own_pane() {
+        use crate::api::schema::AgentStatus;
+        let mut snapshot = crate::client::shell::tests::snapshot();
+        let mut tab = snapshot.tabs[0].clone();
+        let done = crate::protocol::ClientShellAgent {
+            pane_id: "pane_1".into(),
+            workspace_id: tab.workspace_id.clone(),
+            tab_id: tab.tab_id.clone(),
+            name: None,
+            display_agent: None,
+            agent: None,
+            title: None,
+            terminal_title: None,
+            terminal_title_stripped: None,
+            agent_status: AgentStatus::Done,
+            state_change_seq: 0,
+            state_labels: Vec::new(),
+            tokens: Vec::new(),
+            focused: false,
+        };
+        let mut working = done.clone();
+        working.pane_id = "otro".into();
+        working.agent_status = AgentStatus::Working;
+        tab.label = "meta whatsapp".into();
+        tab.also = vec!["llama pachalabs.com".into()];
+        tab.also_panes = vec!["otro".into()];
+        snapshot.agents = vec![done, working];
+
+        let segments = super::tab_segments(&snapshot, &tab);
+        let marks = segments
+            .iter()
+            .map(|(text, state)| (text.as_str(), state.map(|(mark, _)| mark)))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            marks,
+            vec![("✓ meta whatsapp", Some('✓')), (" + ● llama pachalabs.com", Some('●'))]
+        );
+
+        // server viejo, sin `also_panes`: un solo color para toda la pestana
+        tab.also_panes.clear();
+        let segments = super::tab_segments(&snapshot, &tab);
+        assert_eq!(segments.len(), 1);
+        assert_eq!(segments[0].0, "● meta whatsapp + llama pachalabs.com");
     }
 
     #[test]

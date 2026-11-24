@@ -1065,6 +1065,9 @@ pub struct ClientShellTab {
     /// joaquin: las otras conversaciones que la pestana lleva dentro, en cuadros divididos.
     #[serde(default)]
     pub also: Vec<String>,
+    /// joaquin: el cuadro de cada entrada de `also`, para pintarla con su propio estado.
+    #[serde(default)]
+    pub also_panes: Vec<String>,
     pub zoomed: bool,
     pub focused: bool,
     #[serde(deserialize_with = "deserialize_client_shell_agent_status")]
@@ -2857,6 +2860,7 @@ mod tests {
                 label: "main".into(),
                 custom_label: true,
                 also: Vec::new(),
+                also_panes: Vec::new(),
                 zoomed: false,
                 focused: true,
                 agent_status: crate::api::schema::AgentStatus::Idle,
