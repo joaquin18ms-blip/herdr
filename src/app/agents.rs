@@ -396,6 +396,8 @@ impl App {
             tab_id: pane.tab_id,
             pane_id: pane.pane_id,
             focused: pane.focused,
+            docked_from: terminal.dock_origin.as_ref().map(|origin| origin.workspace.clone()),
+            docked_from_tab: terminal.dock_origin.as_ref().and_then(|origin| origin.tab.clone()),
             launch_pending: terminal.managed_agent_launch_pending(),
             interactive_ready: terminal.managed_agent_interactive_ready(),
             state_change_seq: terminal.last_agent_state_change_seq.unwrap_or(0),

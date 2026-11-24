@@ -212,6 +212,12 @@ pub struct AgentInfo {
     pub tab_id: String,
     pub pane_id: String,
     pub focused: bool,
+    /// joaquin: el agente de donde se arrastro este panel a una division, si vino de otro lado.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docked_from: Option<String>,
+    /// joaquin: el nombre que tenia su pestana alla (sin nombre = ausente).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docked_from_tab: Option<String>,
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub launch_pending: bool,
     #[serde(default, skip_serializing_if = "super::is_false")]
