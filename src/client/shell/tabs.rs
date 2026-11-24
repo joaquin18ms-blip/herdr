@@ -432,9 +432,7 @@ fn wrap_status(
 /// Width a tab wants: its whole name, plus room for the state mark even while it has none,
 /// so a conversation starting or finishing never re-wraps the bar.
 fn full_tab_width(snapshot: &ClientShellSnapshot, tab: &ClientShellTab) -> u16 {
-    let plain = display_width(&tab.label)
-        .saturating_add(if tab.zoomed { 2 } else { 0 })
-        .saturating_add(2);
+    let plain = display_width(&tab_name(tab)).saturating_add(2);
     plain
         .max(display_width(&tab_label(snapshot, tab)))
         .saturating_add(4)
@@ -760,12 +758,21 @@ fn max_tab_scroll(widths: &[u16], available: u16) -> usize {
     start
 }
 
+/// El nombre de la pestana y, si esta dividida, las otras conversaciones que lleva dentro.
+fn tab_name(tab: &ClientShellTab) -> String {
+    let mut name = tab.label.clone();
+    for other in &tab.also {
+        name.push_str(" + ");
+        name.push_str(other);
+    }
+    if tab.zoomed {
+        name.push_str(" Z");
+    }
+    name
+}
+
 fn tab_label(snapshot: &ClientShellSnapshot, tab: &ClientShellTab) -> String {
-    let label = if tab.zoomed {
-        format!("{} Z", tab.label)
-    } else {
-        tab.label.clone()
-    };
+    let label = tab_name(tab);
     match tab_state(snapshot, tab) {
         Some((mark, _)) => format!("{mark} {label}"),
         None => label,
@@ -837,6 +844,24 @@ mod tests {
     }
 
     use super::{fit_tab_widths, max_tab_scroll};
+
+    #[test]
+    fn split_tab_names_the_other_conversations_inside() {
+        let mut tab = crate::protocol::ClientShellTab {
+            tab_id: "tab_1".into(),
+            workspace_id: "ws_1".into(),
+            number: 1,
+            label: "meta whatsapp".into(),
+            custom_label: true,
+            also: vec!["llama pachalabs.com".into()],
+            zoomed: false,
+            focused: false,
+            agent_status: crate::api::schema::AgentStatus::Idle,
+        };
+        assert_eq!(super::tab_name(&tab), "meta whatsapp + llama pachalabs.com");
+        tab.also.clear();
+        assert_eq!(super::tab_name(&tab), "meta whatsapp");
+    }
 
     #[test]
     fn long_tab_names_shrink_so_every_tab_fits() {

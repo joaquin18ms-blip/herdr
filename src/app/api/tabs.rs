@@ -229,6 +229,7 @@ impl App {
         };
         for pane in tab.panes.values_mut() {
             pane.seen = false;
+            pane.unread_hold = true;
         }
         let tab = self.tab_info(ws_idx, tab_idx).unwrap();
         encode_success(id, ResponseResult::TabInfo { tab })
@@ -376,6 +377,18 @@ mod tests {
             .panes
             .values()
             .all(|pane| !pane.seen));
+
+        // A la vista sigue sin leer; abrirla de nuevo si la da por leida.
+        assert!(!app.state.mark_active_tab_seen_passive());
+        assert!(app.state.workspaces[0].tabs[0]
+            .panes
+            .values()
+            .all(|pane| !pane.seen));
+        assert!(app.state.mark_active_tab_seen());
+        assert!(app.state.workspaces[0].tabs[0]
+            .panes
+            .values()
+            .all(|pane| pane.seen));
     }
 
     #[test]

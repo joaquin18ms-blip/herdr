@@ -1062,6 +1062,9 @@ pub struct ClientShellTab {
     pub number: usize,
     pub label: String,
     pub custom_label: bool,
+    /// joaquin: las otras conversaciones que la pestana lleva dentro, en cuadros divididos.
+    #[serde(default)]
+    pub also: Vec<String>,
     pub zoomed: bool,
     pub focused: bool,
     #[serde(deserialize_with = "deserialize_client_shell_agent_status")]
@@ -2853,6 +2856,7 @@ mod tests {
                 number: 1,
                 label: "main".into(),
                 custom_label: true,
+                also: Vec::new(),
                 zoomed: false,
                 focused: true,
                 agent_status: crate::api::schema::AgentStatus::Idle,

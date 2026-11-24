@@ -105,11 +105,41 @@ pub(super) fn snapshot_with_completions(
             app.state
                 .workspaces
                 .iter()
-                .flat_map(|workspace| workspace.tabs.iter()),
+                .flat_map(|workspace| workspace.tabs.iter().map(move |tab| (workspace, tab))),
         )
-        .map(|(tab, state)| {
+        .map(|(tab, (ws, state))| {
             let tab_id = tab.tab_id;
+            // joaquin: una pestana dividida dice arriba que otras conversaciones lleva dentro.
+            let mut also: Vec<String> = Vec::new();
+            if state.panes.len() > 1 {
+                for pane_id in state.layout.pane_ids() {
+                    let Some(terminal) = state
+                        .terminal_id(pane_id)
+                        .and_then(|terminal_id| app.state.terminals.get(terminal_id))
+                    else {
+                        continue;
+                    };
+                    let (agent, conversation) = crate::ui::pane_agent_and_conversation(
+                        ws,
+                        state.custom_name.as_deref(),
+                        terminal,
+                        app.state.show_agent_labels_on_pane_borders,
+                    );
+                    let Some(conversation) = conversation else {
+                        continue;
+                    };
+                    let name = if agent == ws.display_name() {
+                        conversation
+                    } else {
+                        format!("{agent} · {conversation}")
+                    };
+                    if name != tab.label && !also.contains(&name) {
+                        also.push(name);
+                    }
+                }
+            }
             protocol::ClientShellTab {
+                also,
                 focused: focused_tab_id.as_deref() == Some(tab_id.as_str()),
                 tab_id,
                 workspace_id: tab.workspace_id,

@@ -2154,12 +2154,28 @@ impl ClientShellState {
                     outcome.repaint = true;
                     return;
                 }
-                let tab_id = self
+                // joaquin: clic derecho en una fila de agente del sidebar = menu de su pestana.
+                let agent_tab_id = self
                     .hits
-                    .tabs
+                    .agents
                     .iter()
                     .find(|(rect, _)| super::contains(*rect, point))
-                    .map(|(_, tab_id)| tab_id.clone());
+                    .and_then(|(_, pane_id)| {
+                        self.snapshot.as_deref().and_then(|snapshot| {
+                            snapshot
+                                .agents
+                                .iter()
+                                .find(|agent| &agent.pane_id == pane_id)
+                                .map(|agent| agent.tab_id.clone())
+                        })
+                    });
+                let tab_id = agent_tab_id.or_else(|| {
+                    self.hits
+                        .tabs
+                        .iter()
+                        .find(|(rect, _)| super::contains(*rect, point))
+                        .map(|(_, tab_id)| tab_id.clone())
+                });
                 if let Some(tab_id) = tab_id {
                     self.open_tab_context_menu(tab_id, mouse.column, mouse.row);
                     outcome.repaint = true;

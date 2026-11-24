@@ -31,6 +31,20 @@ fn pane_agent_conversation_label(
     terminal: &crate::terminal::TerminalState,
     show_agent_labels: bool,
 ) -> String {
+    match pane_agent_and_conversation(ws, tab_name, terminal, show_agent_labels) {
+        (agent, Some(conversation)) => format!("{agent} · {conversation}"),
+        (agent, None) => agent,
+    }
+}
+
+/// Las dos mitades de ese titulo, por separado: la pestana de arriba usa la conversacion
+/// para decir que cuadros lleva dentro.
+pub(crate) fn pane_agent_and_conversation(
+    ws: &crate::workspace::Workspace,
+    tab_name: Option<&str>,
+    terminal: &crate::terminal::TerminalState,
+    show_agent_labels: bool,
+) -> (String, Option<String>) {
     const TITLE_TOKENS: [&str; 7] = [
         "title_working",
         "title_blocked",
@@ -68,10 +82,7 @@ fn pane_agent_conversation_label(
     let conversation = named
         .or(token_title)
         .or_else(|| terminal.border_label(show_agent_labels));
-    match conversation {
-        Some(conversation) => format!("{agent} · {conversation}"),
-        None => agent,
-    }
+    (agent, conversation)
 }
 
 fn pane_border_title(label: &str, pane_width: u16, _focused: bool) -> Option<String> {

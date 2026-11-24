@@ -451,6 +451,15 @@ impl AppState {
     }
 
     pub(crate) fn mark_active_tab_seen(&mut self) -> bool {
+        self.mark_active_tab_seen_inner(true)
+    }
+
+    /// joaquin: la pestana solo esta a la vista (nadie la abrio): respeta "Mark as unread".
+    pub(crate) fn mark_active_tab_seen_passive(&mut self) -> bool {
+        self.mark_active_tab_seen_inner(false)
+    }
+
+    fn mark_active_tab_seen_inner(&mut self, opened: bool) -> bool {
         let Some(ws_idx) = self.active else {
             return false;
         };
@@ -464,7 +473,10 @@ impl AppState {
 
         let mut changed = false;
         for pane in tab.panes.values_mut() {
-            if !pane.seen {
+            if opened {
+                pane.unread_hold = false;
+            }
+            if !pane.seen && !pane.unread_hold {
                 pane.seen = true;
                 changed = true;
             }
@@ -1843,6 +1855,7 @@ impl AppState {
 
         if change.state != AgentState::Idle {
             pane.seen = true;
+            pane.unread_hold = false;
         } else if !suppress_completion && is_completion_transition(change) {
             pane.seen = suppress_active_tab_notifications;
         }
