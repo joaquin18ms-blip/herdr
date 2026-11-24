@@ -533,6 +533,7 @@ impl ClientShellState {
                 self.request_tab_close(tab_id, outcome);
             }
             ClientContextMenuAction::MarkUnread => {
+                outcome.repaint |= self.mark_active_endpoint_tab_unread(&tab_id);
                 self.push_endpoint_method(
                     crate::api::schema::Method::TabMarkUnread(crate::api::schema::TabTarget {
                         tab_id,

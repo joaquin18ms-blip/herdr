@@ -651,6 +651,23 @@ impl ClientShellState {
         }
     }
 
+    /// joaquin: "Mark as unread": el verde lo decide este cliente, no el server.
+    pub(super) fn mark_active_endpoint_tab_unread(&mut self, tab_id: &str) -> bool {
+        let Some(endpoint) = self
+            .endpoints
+            .iter_mut()
+            .find(|endpoint| endpoint.endpoint_id == self.active_endpoint_id)
+        else {
+            return false;
+        };
+        let Some(snapshot) = endpoint.snapshot.as_deref_mut() else {
+            return false;
+        };
+        endpoint.agent_presentation.mark_tab_unread(snapshot, tab_id);
+        self.snapshot = endpoint.snapshot.clone();
+        true
+    }
+
     pub(crate) fn acknowledge_active_surface_agents(&mut self, surface: &PaneSurfaceFrame) -> bool {
         let Some(index) = self
             .endpoints

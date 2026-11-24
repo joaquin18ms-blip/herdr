@@ -9,6 +9,9 @@ pub(super) struct EndpointAgentPresentation {
     acknowledged: HashMap<String, u64>,
     completed: HashMap<String, u64>,
     working: HashSet<String>,
+    /// joaquin: paneles marcados "no leido" a mano. El bool dice si ya dejaron de verse
+    /// desde que se marcaron: solo entonces volver a abrirlos los da por leidos.
+    unread: HashMap<String, bool>,
     pending_completions: Option<(
         Option<u64>,
         crate::protocol::endpoint::EndpointAgentCompletions,
@@ -50,6 +53,7 @@ impl EndpointAgentPresentation {
             self.acknowledged.clear();
             self.completed.clear();
             self.working.clear();
+            self.unread.clear();
             self.acknowledged.extend(
                 snapshot
                     .agents
@@ -68,6 +72,8 @@ impl EndpointAgentPresentation {
             .retain(|pane_id, _| pane_ids.contains(pane_id.as_str()));
         self.working
             .retain(|pane_id| pane_ids.contains(pane_id.as_str()));
+        self.unread
+            .retain(|pane_id, _| pane_ids.contains(pane_id.as_str()));
         let completions = self
             .pending_completions
             .take()
@@ -82,9 +88,11 @@ impl EndpointAgentPresentation {
                 AgentStatus::Working => {
                     self.working.insert(agent.pane_id.clone());
                     self.completed.remove(&agent.pane_id);
+                    self.unread.remove(&agent.pane_id);
                 }
                 AgentStatus::Blocked => {
                     self.completed.remove(&agent.pane_id);
+                    self.unread.remove(&agent.pane_id);
                 }
                 AgentStatus::Idle | AgentStatus::Done => {
                     let observed_work = self.working.remove(&agent.pane_id);
@@ -130,6 +138,17 @@ impl EndpointAgentPresentation {
         }
 
         let mut changed = false;
+        let visible: HashSet<&str> = surface
+            .panes
+            .iter()
+            .map(|pane| pane.pane_id.as_str())
+            .collect();
+        self.unread.retain(|pane_id, left_view| {
+            let reopened = *left_view && visible.contains(pane_id.as_str());
+            *left_view |= !visible.contains(pane_id.as_str());
+            changed |= reopened;
+            !reopened
+        });
         for pane in &surface.panes {
             let Some(agent) = snapshot
                 .agents
@@ -153,7 +172,24 @@ impl EndpointAgentPresentation {
         changed
     }
 
+    /// joaquin: "Mark as unread" de una pestana: sus agentes ya terminados vuelven a
+    /// verde con ✓ hasta que la pestana se abra de nuevo o el agente siga trabajando.
+    pub(super) fn mark_tab_unread(&mut self, snapshot: &mut ClientShellSnapshot, tab_id: &str) {
+        for agent in &mut snapshot.agents {
+            if agent.tab_id == tab_id
+                && matches!(agent.agent_status, AgentStatus::Idle | AgentStatus::Done)
+            {
+                self.unread.insert(agent.pane_id.clone(), false);
+                agent.agent_status = AgentStatus::Done;
+            }
+        }
+        project_aggregate_status(snapshot);
+    }
+
     pub(super) fn seen(&self, agent: &ClientShellAgent) -> bool {
+        if self.unread.contains_key(&agent.pane_id) {
+            return false;
+        }
         self.completed.get(&agent.pane_id).is_none_or(|completion| {
             self.acknowledged
                 .get(&agent.pane_id)
@@ -206,6 +242,34 @@ mod tests {
     use crate::protocol::{
         endpoint::EndpointAgentCompletions, FrameData, PaneSurfacePane, SurfaceRect,
     };
+
+    #[test]
+    fn marked_unread_tab_stays_done_until_it_is_left_and_reopened() {
+        let mut presentation = EndpointAgentPresentation::default();
+        let mut snap = snapshot(AgentStatus::Idle, 4, 1);
+        presentation.project_snapshot(&mut snap);
+        assert_eq!(snap.agents[0].agent_status, AgentStatus::Idle);
+
+        presentation.mark_tab_unread(&mut snap, "tab");
+        assert_eq!(snap.agents[0].agent_status, AgentStatus::Done);
+
+        // Sigue a la vista (era la pestana abierta): no se da por leida.
+        presentation.acknowledge_surface(&mut snap, &surface(1), Some(true));
+        assert_eq!(snap.agents[0].agent_status, AgentStatus::Done);
+
+        // Un snapshot nuevo del server no la apaga.
+        let mut snap = snapshot(AgentStatus::Idle, 4, 2);
+        presentation.project_snapshot(&mut snap);
+        assert_eq!(snap.agents[0].agent_status, AgentStatus::Done);
+
+        // Sale de la vista y vuelve: ahi si queda leida.
+        let mut away = surface(2);
+        away.panes.clear();
+        presentation.acknowledge_surface(&mut snap, &away, Some(true));
+        assert_eq!(snap.agents[0].agent_status, AgentStatus::Done);
+        assert!(presentation.acknowledge_surface(&mut snap, &surface(2), Some(true)));
+        assert_eq!(snap.agents[0].agent_status, AgentStatus::Idle);
+    }
 
     fn agent(status: AgentStatus, sequence: u64) -> ClientShellAgent {
         ClientShellAgent {
