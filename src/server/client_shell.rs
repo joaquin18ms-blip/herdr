@@ -112,7 +112,11 @@ pub(super) fn snapshot_with_completions(
             // joaquin: una pestana dividida dice arriba que otras conversaciones lleva dentro.
             let mut also: Vec<String> = Vec::new();
             let mut also_panes: Vec<String> = Vec::new();
-            if state.panes.len() > 1 {
+            let mut label = tab.label;
+            // El nombre de la pestana es de los cuadros que no traen uno propio; `owned`
+            // dice si queda alguno.
+            let mut owned = state.is_auto_named();
+            {
                 for pane_id in state.layout.pane_ids() {
                     let Some(terminal) = state
                         .terminal_id(pane_id)
@@ -134,7 +138,8 @@ pub(super) fn snapshot_with_completions(
                     } else {
                         format!("{agent} · {conversation}")
                     };
-                    if name != tab.label && !also.contains(&name) {
+                    owned |= name == label;
+                    if name != label && !also.contains(&name) {
                         also.push(name);
                         also_panes.push(
                             ws.public_pane_number(pane_id)
@@ -146,6 +151,16 @@ pub(super) fn snapshot_with_completions(
                     }
                 }
             }
+            // joaquin: si el cuadro dueno del nombre se cerro, la pestana no lo sigue
+            // mostrando: toma el nombre del primer cuadro que queda.
+            if !owned && !also.is_empty() {
+                label = also.remove(0);
+                also_panes.remove(0);
+            }
+            if state.panes.len() == 1 {
+                also.clear();
+                also_panes.clear();
+            }
             protocol::ClientShellTab {
                 also,
                 also_panes,
@@ -153,7 +168,7 @@ pub(super) fn snapshot_with_completions(
                 tab_id,
                 workspace_id: tab.workspace_id,
                 number: tab.number,
-                label: tab.label,
+                label,
                 custom_label: !state.is_auto_named(),
                 zoomed: state.zoomed,
                 agent_status: tab.agent_status,
@@ -777,6 +792,60 @@ mod tests {
             .terminal_runtimes
             .values()
             .all(|runtime| runtime.test_scroll_metrics_reads() == 1));
+    }
+
+    /// joaquin: la pestana solo lleva su nombre mientras algun cuadro lo use; si todos
+    /// traen el suyo (el dueno se cerro), toma el del primero y no queda un nombre de mas.
+    #[test]
+    fn tab_label_drops_a_name_no_pane_carries() {
+        let tab_names = |labels: &[Option<&str>]| {
+            let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+            let mut app = crate::app::App::new(
+                &crate::config::Config::default(),
+                crate::app::AppPolicy::TEST,
+                None,
+                api_rx,
+                crate::api::EventHub::default(),
+            );
+            let mut workspace = crate::workspace::Workspace::test_new("pacha");
+            workspace.tabs[0].set_custom_name("constitucion".into());
+            let mut panes = vec![workspace.tabs[0].root_pane];
+            for _ in 1..labels.len() {
+                panes.push(workspace.test_split(ratatui::layout::Direction::Horizontal));
+            }
+            let terminals = panes
+                .iter()
+                .map(|pane| workspace.tabs[0].panes[pane].attached_terminal_id.clone())
+                .collect::<Vec<_>>();
+            app.state.workspaces = vec![workspace];
+            app.state.active = Some(0);
+            app.state.ensure_test_terminals();
+            for (terminal_id, label) in terminals.iter().zip(labels) {
+                if let Some(label) = label {
+                    app.state
+                        .terminals
+                        .get_mut(terminal_id)
+                        .unwrap()
+                        .set_manual_label((*label).into());
+                }
+            }
+            let tab = snapshot(&app, "boot", 1, None, None).tabs.remove(0);
+            assert_eq!(tab.also.len(), tab.also_panes.len());
+            let mut names = vec![tab.label];
+            names.extend(tab.also);
+            names.sort();
+            names
+        };
+        // el cuadro sin nombre propio es el dueno del nombre de la pestana
+        assert_eq!(
+            tab_names(&[None, Some("apps"), Some("content")]),
+            ["apps", "constitucion", "content"]
+        );
+        // se cerro el dueno: quedan dos cuadros y dos nombres
+        assert_eq!(tab_names(&[Some("apps"), Some("content")]), ["apps", "content"]);
+        // queda uno solo: un solo nombre, el suyo
+        assert_eq!(tab_names(&[Some("content")]), ["content"]);
+        assert_eq!(tab_names(&[None]), ["constitucion"]);
     }
 
     #[test]
