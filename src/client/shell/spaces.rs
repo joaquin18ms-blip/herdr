@@ -419,6 +419,7 @@ pub(super) fn tree_entries(
                 .is_some_and(|repo| repo.key == worktree.key && !repo.is_linked_worktree)
         })
     };
+    let server_of = |index: usize| space_server(&workspaces[index].label);
     let visible_parent = |index: usize| {
         let mut id = repo_of(index)
             .map(|repo| &repo.workspace_id)
@@ -427,7 +428,8 @@ pub(super) fn tree_entries(
         while let Some(parent) = id {
             let parent_index = *position.get(parent.as_str())?;
             if visible(parent_index) {
-                return Some(parent_index);
+                // Un space cuelga solo de uno del mismo servidor; si no, es raiz de su servidor.
+                return (server_of(parent_index) == server_of(index)).then_some(parent_index);
             }
             id = spaces.parents.get(parent);
             steps += 1;
@@ -499,6 +501,13 @@ pub(super) fn tree_entries(
         list.sort_by(|a, b| latest[*b].cmp(&latest[*a]));
     };
     by_reply(&mut roots);
+    // Primero por servidor: esta Mac, luego los demas por nombre; dentro, el que respondio ultimo.
+    let local = space_server("");
+    let server_rank = |index: usize| {
+        let server = server_of(index);
+        (server != local, server)
+    };
+    roots.sort_by_cached_key(|index| server_rank(*index));
     for list in &mut children {
         by_reply(list);
     }
@@ -520,7 +529,14 @@ pub(super) fn tree_entries(
         .enumerate()
         .map(|(n, index)| (*index, 0u8, 0u32, n == 0))
         .collect::<Vec<_>>();
+    let mut last_server: Option<String> = None;
     while let Some((index, depth, guides, last)) = stack.pop() {
+        let server_header = depth == 0 && {
+            let server = server_of(index);
+            let first = last_server.as_ref() != Some(&server);
+            last_server = Some(server);
+            first
+        };
         let twin_last = last && children[index].is_empty();
         let workspace = &workspaces[index];
         let open = !collapsed.contains(&collapse_key(snapshot, index));
@@ -541,6 +557,7 @@ pub(super) fn tree_entries(
                 || collapse_key(snapshot, index) != branch_key(&workspace.workspace_id),
             expanded: open,
             children_shown: !shown.is_empty(),
+            server_header,
         });
         let child_guides = if depth > 0 && !last {
             guides | (1 << (depth - 1).min(31))
@@ -1232,16 +1249,34 @@ mod tests {
         assert_eq!(
             tree(&live, &[]),
             [
-                row("general", 0, true),
+                row("general", 0, false),
                 row("dotfiles", 1, false),
                 row("Lobster", 1, true),
-                row("bluebell", 2, false),
                 row("jobs", 2, true),
+                // bluebell vive en otro servidor (roster): raiz de su propio grupo.
+                row("bluebell", 0, true),
             ]
         );
         // Rama cerrada: solo queda el padre (el enfocado es general).
-        assert_eq!(tree(&live, &["w4"]).len(), 3);
-        assert_eq!(tree(&live, &["w1"]), [row("general", 0, true)]);
+        assert_eq!(tree(&live, &["w4"]).len(), 4);
+        assert_eq!(
+            tree(&live, &["w1"]),
+            [row("general", 0, false), row("bluebell", 0, true)]
+        );
+    }
+
+    #[test]
+    fn each_server_gets_one_header_on_its_first_space() {
+        let live = snapshot(vec![
+            at("w1", "general", "/h", true),
+            at("w2", "bluebell", "/shared/b", false),
+            at("w3", "dotfiles", "/h/dotfiles", false),
+        ]);
+        let headers = tree_entries(&live, &KnownSpaces::default(), &HashSet::new())
+            .iter()
+            .filter(|entry| entry.server_header)
+            .count();
+        assert_eq!(headers, 2);
     }
 
     #[test]
@@ -1256,7 +1291,8 @@ mod tests {
             .into_iter()
             .map(|(label, _, _)| label)
             .collect::<Vec<_>>();
-        assert_eq!(labels, ["general", "lobster", "jobs"]);
+        // pacha vive en otro servidor: no cuelga de general aunque su carpeta este dentro.
+        assert_eq!(labels, ["general", "lobster", "jobs", "pacha"]);
     }
 
     #[test]

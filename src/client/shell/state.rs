@@ -1071,6 +1071,8 @@ pub(super) struct WorkspaceEntry {
     pub(super) expanded: bool,
     /// Debajo vienen spaces hijos (el ultimo subagente no cierra con └─).
     pub(super) children_shown: bool,
+    /// Primer space de un servidor: arriba lleva la fila con el nombre del servidor.
+    pub(super) server_header: bool,
 }
 
 impl ClientShellState {

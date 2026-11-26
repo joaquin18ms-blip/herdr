@@ -259,6 +259,7 @@ pub(crate) fn render_sidebar(
                     .len()
                     .max(1)
                     .saturating_add(entry_subagents(snapshot, entry).len())
+                    .saturating_add(usize::from(entry.server_header))
                     .min(u16::MAX as usize) as u16
                 })
                 .unwrap_or(1)
@@ -317,15 +318,29 @@ pub(crate) fn render_sidebar(
         let status = displayed_workspace_status(snapshot, workspace, state.collapsed_groups);
         let rows = workspace_rows(workspace, status, entry.indented, &config.spaces);
         let subagents = entry_subagents(snapshot, entry);
+        let header_rows = u16::from(entry.server_header);
         let row_height = (rows
             .len()
             .max(1)
             .saturating_add(subagents.len())
             .min(u16::MAX as usize) as u16)
-            .min(body.height);
-        if y.saturating_add(row_height) > body.bottom() {
+            .min(body.height.saturating_sub(header_rows));
+        if y.saturating_add(row_height + header_rows) > body.bottom() {
             list_overflowed = true;
             break;
+        }
+        if entry.server_header {
+            put_text(
+                buffer,
+                body.x,
+                y,
+                content_width,
+                &format!(" {}", super::super::spaces::space_server(&workspace.label)),
+                Style::default()
+                    .fg(palette.overlay1)
+                    .add_modifier(Modifier::BOLD),
+            );
+            y = y.saturating_add(1);
         }
         let rect = Rect::new(body.x, y, content_width, row_height);
         let selected = state.selected_workspace_id.is_some_and(|target| {
