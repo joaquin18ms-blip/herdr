@@ -135,7 +135,7 @@ impl KnownSpaces {
 
     /// Rows for the spaces that are not in the regular list, in creation order.
     pub(super) fn rows(&self, snapshot: &ClientShellSnapshot) -> Vec<(String, SpaceAction)> {
-        self.spaces
+        let mut rows: Vec<(String, SpaceAction)> = self.spaces
             .iter()
             .enumerate()
             .filter_map(|(index, space)| {
@@ -156,7 +156,14 @@ impl KnownSpaces {
                 };
                 Some((space.label.clone(), action))
             })
-            .collect()
+            .collect();
+        // Por servidor, igual que la lista de arriba: esta Mac primero, luego los demas por nombre.
+        let local = space_server("");
+        rows.sort_by_cached_key(|(label, _)| {
+            let server = space_server(label);
+            (server != local, server)
+        });
+        rows
     }
 
     fn load(path: &Path) -> Option<Self> {

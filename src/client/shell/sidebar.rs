@@ -243,6 +243,16 @@ pub(crate) fn render_sidebar(
             .saturating_sub(WORKSPACE_HEADER_ROWS + 1),
     );
     hits.workspace_body = body;
+    // Los apagados tambien van por servidor: el primero de cada uno lleva su encabezado.
+    let space_headers = space_rows
+        .iter()
+        .scan(None::<String>, |last, (label, _)| {
+            let server = super::super::spaces::space_server(label);
+            let first = last.as_ref() != Some(&server);
+            *last = Some(server);
+            Some(first)
+        })
+        .collect::<Vec<_>>();
     let row_heights = entries
         .iter()
         .map(|entry| {
@@ -264,7 +274,7 @@ pub(crate) fn render_sidebar(
                 })
                 .unwrap_or(1)
         })
-        .chain(space_rows.iter().map(|_| 1))
+        .chain(space_headers.iter().map(|header| 1 + u16::from(*header)))
         .collect::<Vec<_>>();
     let gaps = entries
         .iter()
@@ -399,12 +409,26 @@ pub(crate) fn render_sidebar(
     }
 
     if !list_overflowed {
-        for (label, action) in space_rows
+        for ((label, action), header) in space_rows
             .into_iter()
+            .zip(space_headers)
             .skip(state.workspace_scroll.saturating_sub(entries.len()))
         {
-            if y >= body.bottom() {
+            if y.saturating_add(1 + u16::from(header)) > body.bottom() {
                 break;
+            }
+            if header {
+                put_text(
+                    buffer,
+                    body.x,
+                    y,
+                    content_width,
+                    &format!(" {}", super::super::spaces::space_server(&label)),
+                    Style::default()
+                        .fg(palette.overlay1)
+                        .add_modifier(Modifier::BOLD),
+                );
+                y = y.saturating_add(1);
             }
             let rect = Rect::new(body.x, y, content_width, 1);
             put_text(
