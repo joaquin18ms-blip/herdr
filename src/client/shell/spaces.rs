@@ -1178,8 +1178,9 @@ mod tests {
         assert_eq!(
             spaces.rows(&live),
             [
-                ("pacha".to_owned(), SpaceAction::Open(1)),
+                // esta Mac primero; pacha vive en otro servidor (roster)
                 ("web".to_owned(), SpaceAction::Open(2)),
+                ("pacha".to_owned(), SpaceAction::Open(1)),
             ]
         );
     }
