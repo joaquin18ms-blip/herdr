@@ -2155,7 +2155,8 @@ impl ClientShellState {
                     return;
                 }
                 // joaquin: clic derecho en una fila de agente del sidebar = menu de su pestana.
-                let agent_tab_id = self
+                // El cuadro va con ella: en una pestana dividida "Close" cierra solo ese.
+                let agent_tab = self
                     .hits
                     .agents
                     .iter()
@@ -2166,18 +2167,24 @@ impl ClientShellState {
                                 .agents
                                 .iter()
                                 .find(|agent| &agent.pane_id == pane_id)
-                                .map(|agent| agent.tab_id.clone())
+                                .map(|agent| (agent.tab_id.clone(), Some(pane_id.clone())))
                         })
                     });
-                let tab_id = agent_tab_id.or_else(|| {
+                let tab = agent_tab.or_else(|| {
                     self.hits
                         .tabs
                         .iter()
                         .find(|(rect, _)| super::contains(*rect, point))
-                        .map(|(_, tab_id)| tab_id.clone())
+                        .map(|(rect, tab_id)| {
+                            let pane_id = self.snapshot.as_deref().and_then(|snapshot| {
+                                let tab = snapshot.tabs.iter().find(|tab| &tab.tab_id == tab_id)?;
+                                super::render::tab_pane_at(snapshot, tab, *rect, point.0)
+                            });
+                            (tab_id.clone(), pane_id)
+                        })
                 });
-                if let Some(tab_id) = tab_id {
-                    self.open_tab_context_menu(tab_id, mouse.column, mouse.row);
+                if let Some((tab_id, pane_id)) = tab {
+                    self.open_tab_context_menu(tab_id, pane_id, mouse.column, mouse.row);
                     outcome.repaint = true;
                     return;
                 }

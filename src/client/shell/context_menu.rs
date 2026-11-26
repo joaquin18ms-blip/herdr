@@ -41,6 +41,23 @@ impl ClientContextMenuOverlay {
                     Action::ToggleGroup,
                 ),
             ],
+            // joaquin: dividida, "Close" cierra solo el cuadro del nombre clicado y la
+            // pestana entera va aparte, con confirmacion.
+            ClientContextMenuTarget::Tab { panes, pane_id, .. } if *panes > 1 => {
+                let mut items = vec![
+                    item("New tab", Action::NewTab),
+                    item("Rename", Action::Rename),
+                ];
+                if pane_id.is_some() {
+                    items.push(item("Close", Action::Close));
+                }
+                items.push(ClientContextMenuItem {
+                    label: format!("Close tab ({panes} panes)").into(),
+                    action: Action::CloseTab,
+                });
+                items.push(item("Mark as unread", Action::MarkUnread));
+                items
+            }
             ClientContextMenuTarget::Tab { .. } => vec![
                 item("New tab", Action::NewTab),
                 item("Rename", Action::Rename),
@@ -206,18 +223,36 @@ impl ClientShellState {
         }
     }
 
-    pub(super) fn open_tab_context_menu(&mut self, tab_id: String, x: u16, y: u16) {
-        let Some(tab) = self
-            .snapshot
-            .as_deref()
-            .and_then(|snapshot| snapshot.tabs.iter().find(|tab| tab.tab_id == tab_id))
-        else {
+    pub(super) fn open_tab_context_menu(
+        &mut self,
+        tab_id: String,
+        pane_id: Option<String>,
+        x: u16,
+        y: u16,
+    ) {
+        let Some(snapshot) = self.snapshot.as_deref() else {
             return;
         };
+        let Some(tab) = snapshot.tabs.iter().find(|tab| tab.tab_id == tab_id) else {
+            return;
+        };
+        let in_tab = |pane: &&crate::protocol::ClientShellPane| {
+            pane.tab_id == tab_id && pane.workspace_id == tab.workspace_id
+        };
+        let panes = snapshot.panes.iter().filter(in_tab).count();
+        let pane_id = pane_id.filter(|pane_id| {
+            snapshot
+                .panes
+                .iter()
+                .filter(in_tab)
+                .any(|pane| pane.pane_id == *pane_id)
+        });
         self.overlay = Some(ClientShellOverlay::ContextMenu(ClientContextMenuOverlay {
             target: ClientContextMenuTarget::Tab {
                 tab_id,
                 workspace_id: tab.workspace_id.clone(),
+                panes,
+                pane_id,
             },
             x,
             y,
@@ -307,7 +342,12 @@ impl ClientShellState {
             ClientContextMenuTarget::Tab {
                 tab_id,
                 workspace_id,
-            } => self.activate_tab_context_action(tab_id, workspace_id, action, outcome),
+                panes,
+                pane_id,
+            } => {
+                let pane_id = pane_id.filter(|_| panes > 1);
+                self.activate_tab_context_action(tab_id, workspace_id, pane_id, action, outcome)
+            }
             ClientContextMenuTarget::Pane {
                 pane_id,
                 workspace_id,
@@ -464,6 +504,7 @@ impl ClientShellState {
         &mut self,
         tab_id: String,
         workspace_id: String,
+        pane_id: Option<String>,
         action: ClientContextMenuAction,
         outcome: &mut ClientShellInput,
     ) {
@@ -529,7 +570,11 @@ impl ClientShellState {
                     }));
                 }
             }
-            ClientContextMenuAction::Close => {
+            ClientContextMenuAction::Close => match pane_id {
+                Some(pane_id) => self.request_pane_close(pane_id, outcome),
+                None => self.request_tab_close(tab_id, outcome),
+            },
+            ClientContextMenuAction::CloseTab => {
                 self.request_tab_close(tab_id, outcome);
             }
             ClientContextMenuAction::MarkUnread => {

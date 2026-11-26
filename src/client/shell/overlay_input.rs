@@ -1077,6 +1077,26 @@ impl ClientShellState {
                 return;
             }
         }
+        // joaquin: una pestana dividida nunca se cierra entera sin preguntar.
+        let split = self.snapshot.as_deref().and_then(|snapshot| {
+            let target = snapshot.tabs.iter().find(|tab| tab.tab_id == tab_id)?;
+            let panes = snapshot
+                .panes
+                .iter()
+                .filter(|pane| pane.tab_id == tab_id && pane.workspace_id == target.workspace_id)
+                .count();
+            (panes > 1).then(|| (target.workspace_id.clone(), target.label.clone(), panes))
+        });
+        if let Some((workspace_id, label, panes)) = split {
+            if self.open_close_confirmation(workspace_id, Some(tab_id.clone()), None) {
+                if let Some(ClientShellOverlay::ConfirmClose(confirm)) = self.overlay.as_mut() {
+                    confirm.title = "Close tab?".to_owned();
+                    confirm.detail = format!("{label} — {panes} panes");
+                }
+                outcome.repaint = true;
+                return;
+            }
+        }
         self.push_endpoint_method(
             crate::api::schema::Method::TabClose(crate::api::schema::TabTarget { tab_id }),
             outcome,

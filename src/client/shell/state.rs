@@ -545,6 +545,8 @@ pub(super) struct ClientWorktreeRemoveOverlay {
 pub(super) enum ClientContextMenuAction {
     Rename,
     Close,
+    /// joaquin: pestana dividida: cierra la pestana entera (pide confirmar).
+    CloseTab,
     /// joaquin: pestana como no leida otra vez.
     MarkUnread,
     NewWorktree,
@@ -583,6 +585,9 @@ pub(super) enum ClientContextMenuTarget {
     Tab {
         tab_id: String,
         workspace_id: String,
+        /// joaquin: cuadros de la pestana, y el cuadro del nombre clicado si esta dividida.
+        panes: usize,
+        pane_id: Option<String>,
     },
     Pane {
         pane_id: String,

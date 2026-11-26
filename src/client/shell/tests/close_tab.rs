@@ -30,7 +30,7 @@ fn click(state: &mut ClientShellState, rect: Rect) -> ClientShellInput {
 
 fn request_close(state: &mut ClientShellState, menu: bool) -> ClientShellInput {
     if menu {
-        state.open_tab_context_menu("tab_1".into(), 30, 1);
+        state.open_tab_context_menu("tab_1".into(), None, 30, 1);
         state.compose(106, 24).unwrap();
         let close_row = state.hits.context_menu_rows[2].0;
         click(state, close_row)
@@ -238,4 +238,96 @@ fn last_tab_close_preserves_parent_group_and_linked_workspace_scope() {
                         if params.workspace_id == "ws_1" && params.close_group)));
         }
     }
+}
+
+/// joaquin: pestana dividida (tab_1 con pane_1 y pane_2) y otra pestana mas en el workspace.
+fn split_state() -> ClientShellState {
+    let mut state = close_state(true, 2);
+    let mut projected = state.snapshot.as_deref().unwrap().clone();
+    let mut pane = projected.panes[0].clone();
+    pane.pane_id = "pane_2".into();
+    pane.focused = false;
+    projected.panes.push(pane);
+    projected.tabs[0].also = vec!["docked".into()];
+    projected.tabs[0].also_panes = vec!["pane_2".into()];
+    state.set_snapshot(Box::new(projected));
+    state.compose(106, 24).unwrap();
+    state
+}
+
+fn menu_labels(state: &ClientShellState) -> Vec<String> {
+    let Some(ClientShellOverlay::ContextMenu(menu)) = state.overlay.as_ref() else {
+        panic!("context menu");
+    };
+    menu.items().iter().map(|item| item.label.to_string()).collect()
+}
+
+fn endpoint_methods(outcome: &ClientShellInput) -> Vec<&Method> {
+    outcome
+        .actions
+        .iter()
+        .filter_map(|action| match action {
+            ClientShellAction::Endpoint { request, .. } => Some(&request.method),
+            _ => None,
+        })
+        .filter(|method| !matches!(method, Method::TabFocus(_)))
+        .collect()
+}
+
+#[test]
+fn split_tab_close_on_a_pane_name_closes_only_that_pane() {
+    for pane_id in ["pane_1", "pane_2"] {
+        let mut state = split_state();
+        state.open_tab_context_menu("tab_1".into(), Some(pane_id.into()), 30, 1);
+        assert_eq!(
+            menu_labels(&state),
+            ["New tab", "Rename", "Close", "Close tab (2 panes)", "Mark as unread"]
+        );
+        state.compose(106, 24).unwrap();
+        let close_row = state.hits.context_menu_rows[2].0;
+        let closed = click(&mut state, close_row);
+        assert!(matches!(endpoint_methods(&closed).as_slice(),
+            [Method::PaneClose(target)] if target.pane_id == pane_id));
+        assert!(state.overlay.is_none());
+    }
+}
+
+#[test]
+fn split_tab_close_tab_asks_first_from_menu_and_keybind() {
+    for menu in [false, true] {
+        let mut state = split_state();
+        let requested = if menu {
+            state.open_tab_context_menu("tab_1".into(), None, 30, 1);
+            assert_eq!(
+                menu_labels(&state),
+                ["New tab", "Rename", "Close tab (2 panes)", "Mark as unread"]
+            );
+            state.compose(106, 24).unwrap();
+            let row = state.hits.context_menu_rows[2].0;
+            click(&mut state, row)
+        } else {
+            request_close(&mut state, false)
+        };
+        assert_no_close(&requested);
+        assert!(matches!(state.overlay.as_ref(),
+            Some(ClientShellOverlay::ConfirmClose(confirm))
+                if confirm.title == "Close tab?" && confirm.detail.ends_with("2 panes")));
+        assert_tab_close(&state.handle_input_bytes(b"\r"));
+    }
+}
+
+#[test]
+fn split_tab_bar_names_map_to_their_own_pane() {
+    let state = split_state();
+    let snapshot = state.snapshot.as_deref().unwrap();
+    let (rect, _) = state
+        .hits
+        .tabs
+        .iter()
+        .find(|(_, tab_id)| tab_id == "tab_1")
+        .cloned()
+        .unwrap();
+    let at = |x| super::render::tab_pane_at(snapshot, &snapshot.tabs[0], rect, x);
+    assert_eq!(at(rect.x).as_deref(), Some("pane_1"));
+    assert_eq!(at(rect.right() - 1).as_deref(), Some("pane_2"));
 }

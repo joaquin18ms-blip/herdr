@@ -573,6 +573,43 @@ fn render_wrapped_tab_bar(
     }
 }
 
+/// joaquin: el cuadro del nombre que esta en la columna `x` de una pestana dividida (misma
+/// cuenta que `put_tab`). El nombre de la pestana vale solo si le queda un unico cuadro propio.
+pub(crate) fn tab_pane_at(
+    snapshot: &ClientShellSnapshot,
+    tab: &ClientShellTab,
+    rect: Rect,
+    x: u16,
+) -> Option<String> {
+    let segments = tab_segments(snapshot, tab);
+    if segments.len() != tab.also_panes.len() + 1 {
+        return None;
+    }
+    let widths = segments
+        .iter()
+        .map(|(text, _)| display_width(text))
+        .collect::<Vec<_>>();
+    let used = widths.iter().fold(0u16, |sum, width| sum.saturating_add(*width));
+    let mut end = rect.x.saturating_add(rect.width.saturating_sub(used) / 2);
+    let index = widths
+        .iter()
+        .position(|width| {
+            end = end.saturating_add(*width);
+            x < end
+        })
+        .unwrap_or(widths.len() - 1);
+    if index > 0 {
+        return tab.also_panes.get(index - 1).cloned();
+    }
+    let mut own = snapshot.panes.iter().filter(|pane| {
+        pane.tab_id == tab.tab_id
+            && pane.workspace_id == tab.workspace_id
+            && !tab.also_panes.contains(&pane.pane_id)
+    });
+    let pane = own.next()?;
+    own.next().is_none().then(|| pane.pane_id.clone())
+}
+
 /// joaquin: dibuja la pestana centrada; si esta dividida, cada nombre va con el color y
 /// la marca del estado de su propio cuadro.
 fn put_tab(
