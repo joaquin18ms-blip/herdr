@@ -2500,6 +2500,23 @@ impl ClientShellState {
                 if self.handle_endpoint_agent_click(point, outcome) {
                     return;
                 }
+                // joaquin: clic en el modelo de una fila de agente = enfoca la conversacion y abre /model.
+                let model_pane_id = self
+                    .hits
+                    .agent_models
+                    .iter()
+                    .find(|(rect, _)| super::contains(*rect, point))
+                    .map(|(_, pane_id)| pane_id.clone());
+                if let Some(pane_id) = model_pane_id {
+                    // Menu hacia abajo con los modelos (bin/modelo-menu); elegir uno lo cambia en ese panel.
+                    self.open_status_menu(
+                        &format!("~/dotfiles/bin/modelo-menu '{pane_id}'"),
+                        mouse.column,
+                        mouse.row.saturating_add(1),
+                    );
+                    outcome.repaint = true;
+                    return;
+                }
                 let agent_pane_id = self
                     .hits
                     .agents

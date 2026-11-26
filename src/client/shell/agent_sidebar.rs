@@ -15,6 +15,8 @@ pub(super) struct AgentRow {
     pub(super) status: crate::api::schema::AgentStatus,
     pub(super) focused: bool,
     pub(super) rows: Vec<Vec<crate::ui::ResolvedToken>>,
+    /// joaquin: value of the `modelo` token (e.g. " · Opus"), to make it clickable.
+    pub(super) model: Option<String>,
 }
 
 pub(super) fn ordered_agent_pane_ids(
@@ -82,7 +84,9 @@ pub(super) fn render_agent_panel(
         |row| row.rows.len(),
         |buffer, rect, row, hits| {
             hits.agents.push((rect, row.pane_id.clone()));
-            render_agent_row(buffer, rect, row, config);
+            if let Some(model_rect) = render_agent_row(buffer, rect, row, config) {
+                hits.agent_models.push((model_rect, row.pane_id.clone()));
+            }
         },
     );
 }
@@ -315,6 +319,7 @@ pub(super) fn agent_row(
         status: agent.agent_status,
         focused: agent.focused,
         rows,
+        model: tokens.get("modelo").cloned().filter(|model| !model.is_empty()),
     })
 }
 
@@ -323,8 +328,9 @@ pub(super) fn render_agent_row(
     rect: Rect,
     row: &AgentRow,
     config: &ClientShellConfig,
-) {
+) -> Option<Rect> {
     let palette = &config.palette;
+    let mut model_rect = None;
     let row_style = if row.focused {
         Style::default().bg(palette.active_row_bg)
     } else {
@@ -366,11 +372,23 @@ pub(super) fn render_agent_row(
             palette,
             rect.width.saturating_sub(indent as u16) as usize,
         ));
+        if let Some(model) = row.model.as_deref() {
+            let mut x = rect.x;
+            for span in &spans {
+                let width = display_width(&span.content) as u16;
+                if span.content.as_ref() == model {
+                    model_rect = Some(Rect::new(x, rect.y + index as u16, width, 1));
+                    break;
+                }
+                x = x.saturating_add(width);
+            }
+        }
         Paragraph::new(Line::from(spans)).style(row_style).render(
             Rect::new(rect.x, rect.y + index as u16, rect.width, 1),
             buffer,
         );
     }
+    model_rect
 }
 
 fn put_text(buffer: &mut Buffer, x: u16, y: u16, width: u16, text: &str, style: Style) {
