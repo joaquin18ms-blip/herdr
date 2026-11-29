@@ -169,6 +169,7 @@ pub(super) fn find_input_box(rows: &[(String, bool)], width: u16) -> Option<Inpu
     let first = &rows[top + 1].0;
     let first = first
         .strip_prefix("❯ ")
+        .or_else(|| first.strip_prefix("❯\u{a0}"))
         .or_else(|| first.strip_prefix("> "))?;
     if rows[top + 1].1 {
         // Solo el texto de ayuda atenuado: la caja esta vacia.
@@ -184,7 +185,9 @@ pub(super) fn find_input_box(rows: &[(String, bool)], width: u16) -> Option<Inpu
         let content = if index == 0 {
             first
         } else {
-            row.strip_prefix("  ").unwrap_or(row.as_str())
+            row.strip_prefix("  ")
+                .or_else(|| row.strip_prefix(" \u{a0}"))
+                .unwrap_or(row.as_str())
         };
         let content = content.trim_end();
         let w = UnicodeWidthStr::width(content);
