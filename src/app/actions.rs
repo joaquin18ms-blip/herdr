@@ -1066,6 +1066,72 @@ pub(crate) fn safe_web_url(url: &str) -> Option<&str> {
     (url.starts_with("http://") || url.starts_with("https://")).then_some(url)
 }
 
+/// Links a click may open: web URLs, plus `file://` links to a folder or a
+/// plain document inside the user's home directory (opened with `open`).
+/// Apps, scripts, installers and anything outside home stay blocked.
+pub(crate) fn safe_openable_url(url: &str) -> Option<&str> {
+    if safe_web_url(url).is_some() {
+        return Some(url);
+    }
+    safe_home_file_url(url).then_some(url)
+}
+
+fn safe_home_file_url(url: &str) -> bool {
+    #[cfg(not(unix))]
+    {
+        let _ = url;
+        false
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        const BLOCKED_EXT: &[&str] = &[
+            "app", "command", "terminal", "tool", "sh", "zsh", "bash", "scpt", "scptd",
+            "workflow", "action", "pkg", "mpkg", "dmg", "jar", "webloc", "url", "inetloc",
+            "fileloc", "prefpane", "saver", "xpc", "kext", "plugin", "bundle", "py", "pl",
+            "rb", "js", "mjs", "php", "exe", "msi", "bat", "cmd", "ps1",
+        ];
+        let Some(rest) = url.strip_prefix("file://") else {
+            return false;
+        };
+        let path = rest.strip_prefix("localhost").unwrap_or(rest);
+        if !path.starts_with('/') {
+            return false;
+        }
+        let Some(decoded) = crate::pane::osc::percent_decode_utf8(path) else {
+            return false;
+        };
+        if decoded.contains('\0') {
+            return false;
+        }
+        let Some(home) = std::env::var_os("HOME").and_then(|h| std::fs::canonicalize(h).ok())
+        else {
+            return false;
+        };
+        let Ok(real) = std::fs::canonicalize(&decoded) else {
+            return false;
+        };
+        if real == home || !real.starts_with(&home) {
+            return false;
+        }
+        let blocked_ext = |p: &std::path::Path| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| BLOCKED_EXT.iter().any(|b| e.eq_ignore_ascii_case(b)))
+        };
+        if blocked_ext(std::path::Path::new(&decoded)) || blocked_ext(&real) {
+            return false;
+        }
+        let Ok(meta) = std::fs::metadata(&real) else {
+            return false;
+        };
+        if meta.is_dir() {
+            return true;
+        }
+        meta.is_file() && meta.permissions().mode() & 0o111 == 0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TextCell {
     ch: char,
@@ -2578,6 +2644,28 @@ mod tests {
             None
         );
         assert_eq!(selected_url("open file:///tmp/report", "file"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn safe_openable_url_allows_home_folders_and_documents_only() {
+        let home = std::env::var("HOME").unwrap();
+        let dir = std::fs::canonicalize(&home).unwrap().join(".herdr-link-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let doc = dir.join("nota con espacio.txt");
+        std::fs::write(&doc, "x").unwrap();
+        let script = dir.join("run.sh");
+        std::fs::write(&script, "x").unwrap();
+        let enc = |p: &std::path::Path| format!("file://{}", p.display().to_string().replace(' ', "%20"));
+        assert!(safe_openable_url(&enc(&dir)).is_some());
+        assert!(safe_openable_url(&enc(&doc)).is_some());
+        assert!(safe_openable_url(&enc(&script)).is_none());
+        assert!(safe_openable_url("file:///etc/hosts").is_none());
+        assert!(safe_openable_url("file:///Applications/Safari.app").is_none());
+        assert!(safe_openable_url(&format!("file://{}/../../etc", dir.display())).is_none());
+        assert!(safe_openable_url("https://example.com").is_some());
+        assert!(safe_openable_url("obsidian://open?vault=x").is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

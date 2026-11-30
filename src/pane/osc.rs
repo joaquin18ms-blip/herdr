@@ -694,7 +694,7 @@ fn parse_file_uri_cwd(uri: &str) -> Option<PathBuf> {
     Some(PathBuf::from(path))
 }
 
-fn percent_decode_utf8(input: &str) -> Option<String> {
+pub(crate) fn percent_decode_utf8(input: &str) -> Option<String> {
     let bytes = input.as_bytes();
     let mut output = Vec::with_capacity(bytes.len());
     let mut idx = 0;

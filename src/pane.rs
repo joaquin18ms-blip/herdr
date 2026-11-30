@@ -29,7 +29,7 @@ mod background_agent;
 mod cursor;
 mod input;
 mod kitty_keyboard;
-mod osc;
+pub(crate) mod osc;
 mod state;
 mod terminal;
 mod xtgettcap;
