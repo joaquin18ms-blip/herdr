@@ -37,6 +37,10 @@ impl TerminalRuntimeRegistry {
         self.runtimes.values()
     }
 
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &TerminalId> {
+        self.runtimes.keys()
+    }
+
     #[cfg(unix)]
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&TerminalId, &TerminalRuntime)> {
         self.runtimes.iter()

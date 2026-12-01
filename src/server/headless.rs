@@ -435,6 +435,7 @@ impl HeadlessServer {
             crate::render_prof::event("loop.tick");
             crate::render_prof::flush_if_due();
             self.app.reap_finished_detached_processes();
+            self.app.reap_orphaned_terminal_runtimes();
 
             // If shutdown has been initiated, complete it and exit.
             if self.shutting_down {

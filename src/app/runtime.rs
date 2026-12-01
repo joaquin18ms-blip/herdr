@@ -40,6 +40,39 @@ impl App {
         }
     }
 
+    /// Safety net: a live terminal runtime (a real PTY/process) whose terminal
+    /// id is no longer attached to any pane in any workspace has fallen out of
+    /// a close path without being drained (joaquin: close should always kill
+    /// the process underneath; this catches it even if some close path missed
+    /// queuing the shutdown). Runs every tick, same as
+    /// `reap_finished_detached_processes`.
+    pub(crate) fn reap_orphaned_terminal_runtimes(&mut self) {
+        let attached: std::collections::HashSet<_> = self
+            .state
+            .workspaces
+            .iter()
+            .flat_map(|ws| ws.tabs.iter())
+            .flat_map(|tab| tab.panes.values())
+            .map(|pane| pane.attached_terminal_id.clone())
+            .collect();
+        let orphaned: Vec<_> = self
+            .terminal_runtimes
+            .keys()
+            .filter(|terminal_id| !attached.contains(*terminal_id))
+            .cloned()
+            .collect();
+        if orphaned.is_empty() {
+            return;
+        }
+        for terminal_id in &orphaned {
+            self.state.terminals.remove(terminal_id);
+            if !self.state.terminal_runtime_shutdowns.contains(terminal_id) {
+                self.state.terminal_runtime_shutdowns.push(terminal_id.clone());
+            }
+        }
+        self.shutdown_detached_terminal_runtimes();
+    }
+
     pub(crate) fn sync_agent_metadata_deadline(&mut self) {
         self.agent_metadata_deadline = self.state.next_agent_metadata_expiry();
     }
