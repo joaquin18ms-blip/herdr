@@ -59,6 +59,12 @@ impl App {
             .terminal_runtimes
             .keys()
             .filter(|terminal_id| !attached.contains(*terminal_id))
+            .filter(|terminal_id| {
+                self.state
+                    .popup_pane
+                    .as_ref()
+                    .is_none_or(|popup| popup.terminal_id != **terminal_id)
+            })
             .cloned()
             .collect();
         if orphaned.is_empty() {
