@@ -1019,6 +1019,36 @@ impl ClientShellState {
                 return;
             }
         }
+        // joaquin: un clic simple (apretar y soltar en la misma celda, sin arrastrar) abre el link
+        // que haya ahi. El clic sigue su camino normal; arrastrar sigue seleccionando.
+        // Va antes del gesto del panel: si el panel pide el mouse (Claude Code en pantalla completa),
+        // ese gesto se queda con el soltar y hace return, y el link nunca se pedia.
+        if self.mode == ClientShellMode::Terminal
+            && self.overlay.is_none()
+            && !self.replaying_url_click
+            && !self.popup_pending
+            && self.popup_terminal_id.is_none()
+            && self.hits.popup.is_none()
+        {
+            match mouse.kind {
+                MouseEventKind::Down(MouseButton::Left) if mouse.modifiers.is_empty() => {
+                    self.link_press = Some((mouse.column, mouse.row));
+                }
+                MouseEventKind::Drag(_) | MouseEventKind::Down(_) => self.link_press = None,
+                MouseEventKind::Up(MouseButton::Left) => {
+                    // un doble clic selecciona la palabra: ese no abre nada.
+                    if self.link_press.take() == Some((mouse.column, mouse.row))
+                        && self.word_selection_gesture.is_none()
+                        && !self.pending_requests.values().any(|pending| {
+                            matches!(pending.kind, PendingEndpointKind::WordSelection { .. })
+                        })
+                    {
+                        self.request_link_on_release(point, outcome);
+                    }
+                }
+                _ => {}
+            }
+        }
         if let Some(gesture) = self.pane_mouse_gesture.as_ref() {
             let gesture_event = matches!(
                 mouse.kind,
@@ -1146,28 +1176,6 @@ impl ClientShellState {
                     outcome,
                 );
                 return;
-            }
-        }
-        // joaquin: un clic simple (apretar y soltar en la misma celda, sin arrastrar) abre el link
-        // que haya ahi. El clic sigue su camino normal; arrastrar sigue seleccionando.
-        if self.mode == ClientShellMode::Terminal && self.overlay.is_none() && !self.replaying_url_click {
-            match mouse.kind {
-                MouseEventKind::Down(MouseButton::Left) if mouse.modifiers.is_empty() => {
-                    self.link_press = Some((mouse.column, mouse.row));
-                }
-                MouseEventKind::Drag(_) | MouseEventKind::Down(_) => self.link_press = None,
-                MouseEventKind::Up(MouseButton::Left) => {
-                    // un doble clic selecciona la palabra: ese no abre nada.
-                    if self.link_press.take() == Some((mouse.column, mouse.row))
-                        && self.word_selection_gesture.is_none()
-                        && !self.pending_requests.values().any(|pending| {
-                            matches!(pending.kind, PendingEndpointKind::WordSelection { .. })
-                        })
-                    {
-                        self.request_link_on_release(point, outcome);
-                    }
-                }
-                _ => {}
             }
         }
         if self.visible_endpoint_notice.is_some()

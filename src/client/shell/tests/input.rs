@@ -292,6 +292,50 @@ fn delayed_link_fallback_does_not_replay_against_changed_geometry() {
 }
 
 #[test]
+fn plain_click_opens_the_link_in_a_pane_that_reports_the_mouse() {
+    // joaquin: Claude Code en pantalla completa pide el mouse (mouse_reporting); el soltar lo
+    // consumia el gesto del panel antes de mirar el link, y un clic simple no abria nada.
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snapshot()));
+    let mut pane_surface = surface();
+    pane_surface.panes[0].mouse_reporting = true;
+    state.set_pane_surface(pane_surface);
+    state.compose(106, 20).expect("pane frame");
+    let pane = state.hits.panes[0].clone();
+    let at = |kind, column| MouseEvent {
+        kind,
+        column,
+        row: pane.inner_rect.y + 1,
+        modifiers: KeyModifiers::NONE,
+    };
+    let x = pane.inner_rect.x + 2;
+    let link_requests = |input: &ClientShellInput| {
+        input
+            .actions
+            .iter()
+            .filter(|action| {
+                matches!(action, ClientShellAction::Endpoint { request, .. }
+                    if matches!(request.method, crate::api::schema::Method::PaneLinkActivate(_)))
+            })
+            .count()
+    };
+
+    let click = state.handle_raw_events(vec![
+        RawInputEvent::Mouse(at(MouseEventKind::Down(MouseButton::Left), x)),
+        RawInputEvent::Mouse(at(MouseEventKind::Up(MouseButton::Left), x)),
+    ]);
+    assert_eq!(link_requests(&click), 1, "a plain click asks for the link even when the pane reports the mouse");
+    assert!(state.pane_mouse_gesture.is_none(), "the click still reached the pane and ended its gesture");
+
+    let drag = state.handle_raw_events(vec![
+        RawInputEvent::Mouse(at(MouseEventKind::Down(MouseButton::Left), x)),
+        RawInputEvent::Mouse(at(MouseEventKind::Drag(MouseButton::Left), x + 3)),
+        RawInputEvent::Mouse(at(MouseEventKind::Up(MouseButton::Left), x + 3)),
+    ]);
+    assert_eq!(link_requests(&drag), 0, "dragging never opens a link");
+}
+
+#[test]
 fn plain_click_opens_the_link_under_it_but_a_drag_does_not() {
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     state.set_snapshot(Box::new(snapshot()));
