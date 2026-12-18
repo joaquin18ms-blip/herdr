@@ -720,6 +720,8 @@ pub(super) enum PendingEndpointKind {
         pane_id: String,
         inner_rect: Rect,
         fallback_events: Vec<crossterm::event::MouseEvent>,
+        /// joaquin: pedido al soltar un clic simple; el clic ya se proceso normal, no hay nada que reenviar.
+        on_release: bool,
     },
     CopyMotion {
         pane_id: String,
@@ -998,6 +1000,8 @@ pub(crate) struct ClientShellState {
     /// report-all to the host; plain text input then reaches it as text.
     pub(super) host_reports_all_keys: bool,
     pub(super) replaying_url_click: bool,
+    /// joaquin: celda donde se apreto el clic izquierdo en un panel, sin arrastrar todavia.
+    pub(super) link_press: Option<(u16, u16)>,
     pub(super) selection: Option<crate::selection::Selection<String>>,
     pub(super) last_pane_click: Option<ClientPaneClick>,
     pub(super) selection_autoscroll: Option<ClientSelectionAutoscroll>,
@@ -1188,6 +1192,7 @@ impl ClientShellState {
             host_erase_is_ctrl_h: false,
             host_reports_all_keys: false,
             replaying_url_click: false,
+            link_press: None,
             selection: None,
             last_pane_click: None,
             selection_autoscroll: None,

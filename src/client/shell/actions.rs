@@ -687,8 +687,9 @@ impl ClientShellState {
                 pane_id,
                 inner_rect,
                 fallback_events,
+                on_release,
             } => {
-                let completed_before_release = !fallback_events.iter().any(|event| {
+                let completed_before_release = !on_release && !fallback_events.iter().any(|event| {
                     event.kind
                         == crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left)
                 });

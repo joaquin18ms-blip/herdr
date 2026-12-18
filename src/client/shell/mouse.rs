@@ -1003,7 +1003,9 @@ impl ClientShellState {
                     .values_mut()
                     .find_map(|pending| match &mut pending.kind {
                         PendingEndpointKind::PaneLinkActivate {
-                            fallback_events, ..
+                            fallback_events,
+                            on_release: false,
+                            ..
                         } if !fallback_events
                             .iter()
                             .any(|event| event.kind == MouseEventKind::Up(MouseButton::Left)) =>
@@ -1139,10 +1141,33 @@ impl ClientShellState {
                         pane_id,
                         inner_rect: hit.inner_rect,
                         fallback_events: vec![mouse],
+                        on_release: false,
                     },
                     outcome,
                 );
                 return;
+            }
+        }
+        // joaquin: un clic simple (apretar y soltar en la misma celda, sin arrastrar) abre el link
+        // que haya ahi. El clic sigue su camino normal; arrastrar sigue seleccionando.
+        if self.mode == ClientShellMode::Terminal && self.overlay.is_none() && !self.replaying_url_click {
+            match mouse.kind {
+                MouseEventKind::Down(MouseButton::Left) if mouse.modifiers.is_empty() => {
+                    self.link_press = Some((mouse.column, mouse.row));
+                }
+                MouseEventKind::Drag(_) | MouseEventKind::Down(_) => self.link_press = None,
+                MouseEventKind::Up(MouseButton::Left) => {
+                    // un doble clic selecciona la palabra: ese no abre nada.
+                    if self.link_press.take() == Some((mouse.column, mouse.row))
+                        && self.word_selection_gesture.is_none()
+                        && !self.pending_requests.values().any(|pending| {
+                            matches!(pending.kind, PendingEndpointKind::WordSelection { .. })
+                        })
+                    {
+                        self.request_link_on_release(point, outcome);
+                    }
+                }
+                _ => {}
             }
         }
         if self.visible_endpoint_notice.is_some()
@@ -2831,6 +2856,43 @@ impl ClientShellState {
                 geometry,
                 modifiers: modifiers.bits(),
                 lines: self.config.mouse_scroll_lines.min(u16::MAX as usize) as u16,
+            },
+            outcome,
+        );
+    }
+}
+
+impl ClientShellState {
+    /// joaquin: pide al servidor el link bajo `point` tras un clic simple y lo abre si es seguro.
+    fn request_link_on_release(&mut self, point: (u16, u16), outcome: &mut ClientShellInput) {
+        let Some(hit) = self
+            .hits
+            .panes
+            .iter()
+            .find(|hit| super::contains(hit.inner_rect, point))
+            .cloned()
+        else {
+            return;
+        };
+        let content_revision = self
+            .pane_surface
+            .as_ref()
+            .and_then(|surface| surface.panes.iter().find(|pane| pane.pane_id == hit.pane_id))
+            .map(|pane| pane.content_revision);
+        let pane_id = hit.pane_id.clone();
+        self.push_endpoint_method_with_kind(
+            crate::api::schema::Method::PaneLinkActivate(crate::api::schema::PaneLinkActivateParams {
+                pane_id: pane_id.clone(),
+                viewport_row: point.1.saturating_sub(hit.inner_rect.y),
+                col: point.0.saturating_sub(hit.inner_rect.x),
+                content_revision,
+                offset_from_bottom: hit.scroll.map(|metrics| metrics.offset_from_bottom as u64),
+            }),
+            PendingEndpointKind::PaneLinkActivate {
+                pane_id,
+                inner_rect: hit.inner_rect,
+                fallback_events: Vec::new(),
+                on_release: true,
             },
             outcome,
         );
