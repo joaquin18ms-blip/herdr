@@ -2407,7 +2407,13 @@ impl ClientShellState {
                     .find(|(rect, _)| super::contains(*rect, point))
                     .map(|(rect, command)| (*rect, command.clone()));
                 if let Some((rect, command)) = status_click {
-                    self.open_status_menu(&command, rect.x, rect.y.saturating_add(1));
+                    // on_click = "@<description>": corre el [[keys.command]] con esa
+                    // description (p. ej. un popup) en vez de listar un menu.
+                    if let Some(description) = command.strip_prefix('@') {
+                        self.run_command_by_description(description, outcome);
+                    } else {
+                        self.open_status_menu(&command, rect.x, rect.y.saturating_add(1));
+                    }
                     outcome.repaint = true;
                     return;
                 }

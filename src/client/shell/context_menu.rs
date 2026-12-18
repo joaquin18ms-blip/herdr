@@ -198,6 +198,33 @@ impl ClientShellState {
         }
     }
 
+    /// Corre el [[keys.command]] de config.toml con esa description, como si se
+    /// hubiera apretado su tecla (lo usa un segmento de la barra con on_click = "@...").
+    pub(super) fn run_command_by_description(
+        &mut self,
+        description: &str,
+        outcome: &mut ClientShellInput,
+    ) {
+        let command = self
+            .config
+            .keybinds
+            .keybinds
+            .custom_commands
+            .iter()
+            .find(|command| command.description.as_deref() == Some(description))
+            .cloned();
+        match command {
+            Some(command) => {
+                self.record_binding(crate::input::KeybindMatch::Command(command), outcome);
+            }
+            None => {
+                self.receive_endpoint_unavailable(format!(
+                    "No [[keys.command]] with description \"{description}\" in config.toml"
+                ));
+            }
+        }
+    }
+
     /// joaquin: "Move to server..." de un space. Corre el comando propio con description
     /// "move space" (keys.command en config.toml) con el nombre del space como argumento y
     /// muestra sus lineas `texto<TAB>comando` como menu (un servidor por linea).
