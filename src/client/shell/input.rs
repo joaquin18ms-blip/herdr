@@ -240,6 +240,9 @@ impl ClientShellState {
             if self.handle_cuadro_event(&event, &mut outcome) {
                 continue;
             }
+            if self.handle_other_field_event(&event, &mut outcome) {
+                continue;
+            }
             if self.handle_machine_badge_event(&event, &mut outcome) {
                 continue;
             }

@@ -60,6 +60,10 @@ pub(super) struct CuadroEditor {
     dragging: bool,
     /// false despues de usar la rueda: no saltar al cursor.
     follow_cursor: bool,
+    /// Sangria extra del texto dentro del editor, para que quede en la misma
+    /// columna que el original (campo "Other": su prefijo es mas ancho que el
+    /// de la caja).
+    indent: u16,
 }
 
 #[cfg(test)]
@@ -156,39 +160,90 @@ pub(super) struct InputBoxView {
     pub text: String,
     /// Por fila de contenido: (linea logica, byte donde empieza en esa linea).
     pub row_starts: Vec<(usize, usize)>,
+    /// Columnas antes del texto en cada fila (2 en la caja: `❯ `).
+    pub prefix: usize,
 }
 
-/// Cada fila: (texto, el contenido es todo atenuado = placeholder).
-pub(super) fn find_input_box(rows: &[(String, bool)], width: u16) -> Option<InputBoxView> {
-    let border = |row: &str| row.starts_with('─');
-    let bottom = (0..rows.len()).rev().find(|i| border(&rows[*i].0))?;
-    let top = (0..bottom).rev().find(|i| border(&rows[*i].0))?;
-    if top + 1 >= bottom {
-        return None;
+impl InputBoxView {
+    /// Fila de contenido (relativa al panel) -> (linea, byte inicial, byte final visible).
+    fn row_span(&self, row: usize) -> Option<(usize, usize, usize)> {
+        if row <= self.top || row >= self.bottom {
+            return None;
+        }
+        let index = row - self.top - 1;
+        let (line, start) = *self.row_starts.get(index)?;
+        let line_text = self.text.split('\n').nth(line)?;
+        let end = match self.row_starts.get(index + 1) {
+            // La fila siguiente sigue la misma linea: el espacio del ajuste no se ve.
+            Some((next_line, next)) if *next_line == line => {
+                if line_text[start..*next].ends_with(' ') {
+                    next - 1
+                } else {
+                    *next
+                }
+            }
+            _ => line_text.len(),
+        };
+        Some((line, start, end))
     }
-    let first = &rows[top + 1].0;
-    let first = first
-        .strip_prefix("❯ ")
-        .or_else(|| first.strip_prefix("❯\u{a0}"))
-        .or_else(|| first.strip_prefix("> "))?;
-    if rows[top + 1].1 {
-        // Solo el texto de ayuda atenuado: la caja esta vacia.
-        return None;
+
+    /// Posicion (linea, byte) del texto bajo la celda (fila, columna) del
+    /// panel. Fuera del texto se ajusta al borde mas cercano de esa fila.
+    pub(super) fn pos_at(&self, row: usize, col: usize) -> Option<(usize, usize)> {
+        let (line, start, end) = self.row_span(row)?;
+        let line_text = self.text.split('\n').nth(line)?;
+        let target = col.saturating_sub(self.prefix);
+        let mut used = 0;
+        for (offset, g) in
+            unicode_segmentation::UnicodeSegmentation::grapheme_indices(&line_text[start..end], true)
+        {
+            if used >= target {
+                return Some((line, start + offset));
+            }
+            used += UnicodeWidthStr::width(g);
+        }
+        Some((line, end))
     }
+
+    /// Celda (fila, columna) del panel donde se dibuja esa posicion.
+    pub(super) fn cell_of(&self, row: usize, pos: (usize, usize)) -> Option<(usize, usize)> {
+        let (line, start, end) = self.row_span(row)?;
+        if pos.0 != line || pos.1 < start || pos.1 > end {
+            return None;
+        }
+        let line_text = self.text.split('\n').nth(line)?;
+        Some((
+            row,
+            self.prefix + UnicodeWidthStr::width(&line_text[start..pos.1]),
+        ))
+    }
+
+    /// Graphemes (y saltos de linea) antes de la posicion.
+    pub(super) fn index_of(&self, pos: (usize, usize)) -> usize {
+        let mut count = 0;
+        for (index, line) in self.text.split('\n').enumerate() {
+            if index == pos.0 {
+                return count + grapheme_count(&line[..pos.1.min(line.len())]);
+            }
+            count += grapheme_count(line) + 1;
+        }
+        count
+    }
+
+    /// Filas de contenido (relativas al panel), primera y ultima.
+    pub(super) fn content_rows(&self) -> (usize, usize) {
+        (self.top + 1, self.bottom - 1)
+    }
+}
+
+/// Une filas visuales en el texto logico. Una fila que llega cerca del borde y
+/// cuya palabra siguiente no cabia es un ajuste de linea, no un Enter.
+/// Devuelve el texto y, por fila, (linea logica, byte donde empieza).
+fn join_wrapped_rows(contents: &[&str], avail: usize) -> (String, Vec<(usize, usize)>) {
     let mut lines: Vec<String> = vec![String::new()];
     let mut row_starts = Vec::new();
-    // Ancho util de la caja (prefijo de 2 columnas). Una fila que llega cerca del
-    // borde y cuya palabra siguiente no cabia es un ajuste de linea, no un Enter.
-    let avail = usize::from(width).saturating_sub(2);
     let mut prev_width: Option<usize> = None;
-    for (index, (row, _)) in rows[top + 1..bottom].iter().enumerate() {
-        let content = if index == 0 {
-            first
-        } else {
-            row.strip_prefix("  ")
-                .or_else(|| row.strip_prefix(" \u{a0}"))
-                .unwrap_or(row.as_str())
-        };
+    for content in contents {
         let content = content.trim_end();
         let w = UnicodeWidthStr::width(content);
         if let Some(prev) = prev_width {
@@ -209,7 +264,42 @@ pub(super) fn find_input_box(rows: &[(String, bool)], width: u16) -> Option<Inpu
         current.push_str(content);
         prev_width = Some(w);
     }
-    let text = lines.join("\n");
+    (lines.join("\n"), row_starts)
+}
+
+/// Cada fila: (texto, el contenido es todo atenuado = placeholder).
+pub(super) fn find_input_box(rows: &[(String, bool)], width: u16) -> Option<InputBoxView> {
+    let border = |row: &str| row.starts_with('─');
+    let bottom = (0..rows.len()).rev().find(|i| border(&rows[*i].0))?;
+    let top = (0..bottom).rev().find(|i| border(&rows[*i].0))?;
+    if top + 1 >= bottom {
+        return None;
+    }
+    let first = &rows[top + 1].0;
+    let first = first
+        .strip_prefix("❯ ")
+        .or_else(|| first.strip_prefix("❯\u{a0}"))
+        .or_else(|| first.strip_prefix("> "))?;
+    if rows[top + 1].1 {
+        // Solo el texto de ayuda atenuado: la caja esta vacia.
+        return None;
+    }
+    // Ancho util de la caja (prefijo de 2 columnas).
+    let avail = usize::from(width).saturating_sub(2);
+    let contents: Vec<&str> = rows[top + 1..bottom]
+        .iter()
+        .enumerate()
+        .map(|(index, (row, _))| {
+            if index == 0 {
+                first
+            } else {
+                row.strip_prefix("  ")
+                    .or_else(|| row.strip_prefix(" \u{a0}"))
+                    .unwrap_or(row.as_str())
+            }
+        })
+        .collect();
+    let (text, row_starts) = join_wrapped_rows(&contents, avail);
     if text.trim().is_empty() || text.contains("[Pasted text #") || text.contains("[Image #") {
         return None;
     }
@@ -218,6 +308,118 @@ pub(super) fn find_input_box(rows: &[(String, bool)], width: u16) -> Option<Inpu
         bottom,
         text,
         row_starts,
+        prefix: 2,
+    })
+}
+
+/// Filas que puede ocupar como mucho el campo "Other".
+const OTHER_MAX_ROWS: usize = 40;
+
+/// Fila `  ❯ N. texto` (opcion elegida de una encuesta): columnas del prefijo y
+/// byte donde empieza el texto. La caja de input no tiene sangria: no cuenta.
+fn other_prefix(row: &str) -> Option<(usize, usize)> {
+    let indent = row.chars().take_while(|c| *c == ' ').count();
+    if indent == 0 {
+        return None;
+    }
+    let rest = &row[indent..];
+    let after_mark = rest
+        .strip_prefix("❯ ")
+        .or_else(|| rest.strip_prefix("❯\u{a0}"))?;
+    let digits = after_mark
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .count();
+    if digits == 0 || digits > 2 {
+        return None;
+    }
+    let tail = &after_mark[digits..];
+    if !(tail.starts_with(". ") || tail == ".") {
+        return None;
+    }
+    let mark_bytes = rest.len() - after_mark.len();
+    let byte = (indent + mark_bytes + digits + 2).min(row.len());
+    Some((indent + 2 + digits + 2, byte))
+}
+
+/// Campo "Other" de la encuesta de Claude Code (AskUserQuestion): la opcion
+/// elegida `❯ N. texto`, donde se escribe una respuesta libre. `cursor` es el
+/// cursor del agente (fila, columna) relativo al panel: el campo solo cuenta
+/// si el cursor esta dentro de su texto. `dim_from(fila, columna)` dice si el
+/// contenido de esa fila desde esa columna es todo atenuado (placeholder).
+/// Devuelve la misma vista que la caja; `top`/`bottom` son las filas de
+/// arriba y de abajo del campo. Con el campo vacio el texto es "".
+pub(super) fn find_other_field(
+    rows: &[(String, bool)],
+    width: u16,
+    cursor: (usize, usize),
+    dim_from: &dyn Fn(usize, usize) -> bool,
+) -> Option<InputBoxView> {
+    let (cursor_row, cursor_col) = cursor;
+    if cursor_row >= rows.len() {
+        return None;
+    }
+    // Fila `❯ N. ` en el cursor o arriba (un texto largo sigue en filas con sangria).
+    let mut found = None;
+    for index in (cursor_row.saturating_sub(OTHER_MAX_ROWS)..=cursor_row).rev() {
+        let row = rows[index].0.as_str();
+        if let Some(prefix) = other_prefix(row) {
+            found = Some((index, prefix));
+            break;
+        }
+        if row.trim().is_empty() || row.starts_with('─') {
+            return None;
+        }
+    }
+    let (first, (prefix, first_byte)) = found?;
+    if first == 0 || cursor_col < prefix {
+        return None;
+    }
+    let indented = |row: &str| row.chars().take(prefix).all(|c| c == ' ');
+    if (first + 1..=cursor_row).any(|index| !indented(&rows[index].0)) {
+        return None;
+    }
+    let mut last = first;
+    while last + 1 < rows.len() && last - first < OTHER_MAX_ROWS {
+        let next = rows[last + 1].0.as_str();
+        if next.trim().is_empty() || !indented(next) {
+            break;
+        }
+        last += 1;
+    }
+    if cursor_row > last || last + 1 >= rows.len() {
+        return None;
+    }
+    if last == first && dim_from(first, prefix) {
+        // Solo el texto de ayuda ("Type something else"): campo vacio.
+        return Some(InputBoxView {
+            top: first - 1,
+            bottom: last + 1,
+            text: String::new(),
+            row_starts: vec![(0, 0)],
+            prefix,
+        });
+    }
+    let contents: Vec<&str> = (first..=last)
+        .map(|index| {
+            let row = rows[index].0.as_str();
+            if index == first {
+                &row[first_byte..]
+            } else {
+                // La sangria son espacios ASCII: `prefix` columnas = `prefix` bytes.
+                &row[prefix.min(row.len())..]
+            }
+        })
+        .collect();
+    // Claude Code ajusta el texto del campo 3 columnas antes del borde.
+    let avail = usize::from(width).saturating_sub(prefix + 3);
+    let (text, row_starts) = join_wrapped_rows(&contents, avail);
+    Some(InputBoxView {
+        top: first - 1,
+        bottom: last + 1,
+        text,
+        row_starts,
+        prefix,
     })
 }
 
@@ -240,6 +442,7 @@ impl CuadroEditor {
             copy_button: Rect::default(),
             dragging: false,
             follow_cursor: true,
+            indent: 0,
         }
     }
 
@@ -286,9 +489,9 @@ impl CuadroEditor {
     fn content_rect(&self) -> Rect {
         let area = self.area;
         Rect::new(
-            area.x + 2,
+            area.x + 2 + self.indent,
             area.y + 1,
-            area.width.saturating_sub(4),
+            area.width.saturating_sub(4 + self.indent),
             area.height.saturating_sub(2),
         )
     }
@@ -305,7 +508,7 @@ impl CuadroEditor {
             self.area = Rect::default();
             return None;
         }
-        let needed = self.text.visual_lines(width.saturating_sub(4).max(1)) as u16 + 2;
+        let needed = self.text.visual_lines(width.saturating_sub(4 + self.indent).max(1)) as u16 + 2;
         let height = needed.max(self.min_height).min(inner.height);
         let mut top = inner.y.saturating_add(self.top_offset);
         if top + height > inner.bottom() {
@@ -542,6 +745,50 @@ impl ClientShellState {
             .map(|(rows, _)| rows.into_iter().map(|(row, _)| row).collect())
     }
 
+    /// Cursor del agente (fila, columna) relativo al interior del panel, si
+    /// esta dentro de el.
+    pub(super) fn agent_cursor_in(
+        &self,
+        inner: crate::protocol::SurfaceRect,
+    ) -> Option<(usize, usize)> {
+        let cursor = self.pane_surface.as_ref()?.frame.cursor.as_ref()?;
+        let row = cursor.y.checked_sub(inner.y)?;
+        let col = cursor.x.checked_sub(inner.x)?;
+        (row < inner.height && col < inner.width).then(|| (usize::from(row), usize::from(col)))
+    }
+
+    /// Caja de input del agente en ese panel o, si no hay, el campo "Other" de
+    /// una encuesta con el cursor adentro. El bool dice si es el campo "Other".
+    pub(super) fn agent_text_field(
+        &self,
+        pane_id: &str,
+    ) -> Option<(InputBoxView, crate::protocol::SurfaceRect, bool)> {
+        let (rows, inner) = self.pane_rows_styled(pane_id)?;
+        if let Some(view) = find_input_box(&rows, inner.width) {
+            return Some((view, inner, false));
+        }
+        let cursor = self.agent_cursor_in(inner)?;
+        let frame = &self.pane_surface.as_ref()?.frame;
+        let dim = Modifier::DIM.bits();
+        let dim_from = |row: usize, col: usize| {
+            let y = usize::from(inner.y) + row;
+            let mut any = false;
+            for x in usize::from(inner.x) + col..usize::from(inner.x) + usize::from(inner.width) {
+                match frame.cells.get(y * usize::from(frame.width) + x) {
+                    Some(cell) if !cell.symbol.trim().is_empty() => {
+                        if cell.modifier & dim == 0 {
+                            return false;
+                        }
+                        any = true;
+                    }
+                    _ => {}
+                }
+            }
+            any
+        };
+        find_other_field(&rows, inner.width, cursor, &dim_from).map(|view| (view, inner, true))
+    }
+
     /// Clic izquierdo: si cae sobre un cuadro marcado, abre el editor.
     fn try_open_cuadro(&mut self, column: u16, row: u16) -> bool {
         if self.overlay.is_some() || self.popup_terminal_id.is_some() {
@@ -613,36 +860,16 @@ impl ClientShellState {
         let Some(pane_id) = pane_id.or_else(|| self.focused_pane_id()) else {
             return false;
         };
-        let Some((rows, inner)) = self.pane_rows_styled(&pane_id) else {
+        let Some((view, inner, other)) = self.agent_text_field(&pane_id) else {
             return false;
         };
-        let Some(view) = find_input_box(&rows, inner.width) else {
+        if view.text.trim().is_empty() {
             return false;
-        };
+        }
         // Cursor del agente dentro de la caja -> posicion en el texto.
-        let agent_cursor = self.pane_surface.as_ref().and_then(|surface| {
-            let cursor = surface.frame.cursor.as_ref()?;
-            let row = usize::from(cursor.y.checked_sub(inner.y)?);
-            let col = usize::from(cursor.x.checked_sub(inner.x)?);
-            if row <= view.top || row >= view.bottom {
-                return None;
-            }
-            let (line, start) = view.row_starts[row - view.top - 1];
-            let line_text = view.text.split('\n').nth(line)?;
-            let mut used = 0;
-            let mut byte = line_text.len();
-            for (offset, g) in unicode_segmentation::UnicodeSegmentation::grapheme_indices(
-                &line_text[start..],
-                true,
-            ) {
-                if used >= col.saturating_sub(2) {
-                    byte = start + offset;
-                    break;
-                }
-                used += UnicodeWidthStr::width(g);
-            }
-            Some((line, byte))
-        });
+        let agent_cursor = self
+            .agent_cursor_in(inner)
+            .and_then(|(row, col)| view.pos_at(row, col));
         let lines: Vec<&str> = view.text.split('\n').collect();
         let (before, after) = match agent_cursor {
             Some((line, byte)) => {
@@ -669,6 +896,9 @@ impl ClientShellState {
         // Mismo lugar que el cursor del agente.
         if let Some(pos) = agent_cursor {
             editor.text.set_cursor(pos);
+        }
+        if other {
+            editor.indent = view.prefix.saturating_sub(2) as u16;
         }
         self.cuadro = Some(editor);
         set_open_marker(Some(&pane_id));
@@ -892,10 +1122,17 @@ impl ClientShellState {
                 true
             }
             RawInputEvent::Mouse(MouseEvent {
-                kind: MouseEventKind::Up(_),
+                kind: MouseEventKind::Up(button),
+                column,
+                row,
                 ..
             }) => {
-                self.input_box_press = None;
+                // Clic sin arrastre en el campo "Other": llevar el cursor ahi.
+                if let Some((pane_id, start)) = self.input_box_press.take() {
+                    if *button == MouseButton::Left && start == (*column, *row) {
+                        self.other_field_click(&pane_id, start, outcome);
+                    }
+                }
                 false
             }
             RawInputEvent::Key(key) if key.kind != KeyEventKind::Release => {
@@ -931,8 +1168,7 @@ impl ClientShellState {
             .panes
             .iter()
             .find(|hit| contains(hit.inner_rect, (column, row)))?;
-        let (rows, inner) = self.pane_rows_styled(&hit.pane_id)?;
-        let view = find_input_box(&rows, inner.width)?;
+        let (view, _, _) = self.agent_text_field(&hit.pane_id)?;
         let r = usize::from(row - hit.inner_rect.y);
         (r > view.top && r < view.bottom).then(|| hit.pane_id.clone())
     }

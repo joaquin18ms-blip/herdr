@@ -985,6 +985,8 @@ pub(crate) struct ClientShellState {
     pub(super) input_box_press: Option<(String, (u16, u16))>,
     /// Arrastre que abrio el editor sobre la caja; se aplica tras el primer render.
     pub(super) pending_cuadro_drag: Option<((u16, u16), (u16, u16))>,
+    /// Campo "Other" de la encuesta: dictado y cursor pendiente (ver otro.rs).
+    pub(super) other: super::otro::OtherFieldState,
     pub(super) url_click_consumes_until_up: bool,
     /// The host terminal reports key releases (Kitty event types), so text
     /// presses can be tracked until their release arrives.
@@ -1180,6 +1182,7 @@ impl ClientShellState {
             cuadro: None,
             input_box_press: None,
             pending_cuadro_drag: None,
+            other: Default::default(),
             url_click_consumes_until_up: false,
             host_reports_key_releases: false,
             host_erase_is_ctrl_h: false,
@@ -1998,6 +2001,7 @@ impl ClientShellState {
         self.selection_autoscroll_deadline
             .into_iter()
             .chain(self.selection_repaint_deadline)
+            .chain(self.other_field_deadline())
             .min()
             .map(|deadline| deadline.saturating_duration_since(now).min(default))
             .unwrap_or(default)
